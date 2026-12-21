@@ -14,7 +14,9 @@ function parseBody(text) {
   try { return JSON.parse(text); } catch { throw bad('Ungültiges JSON.'); }
 }
 
-const profile = (acc) => ({ id: acc.id, nick: acc.nick, createdAt: acc.created_at, ...(auth.isOwner(acc) ? { owner: true } : {}) });
+// Rang: 'owner' | 'mod' | 'player'; verified = blauer Haken
+const roleOf = (acc) => (auth.isOwner(acc) ? 'owner' : acc.role === 'mod' ? 'mod' : 'player');
+const profile = (acc) => ({ id: acc.id, nick: acc.nick, createdAt: acc.created_at, role: roleOf(acc), verified: !!acc.verified, ...(auth.isOwner(acc) ? { owner: true } : {}) });
 const NOT_BANNED = 'account_id NOT IN (SELECT id FROM accounts WHERE banned = 1)';
 
 function loadSave(accountId) {
@@ -95,15 +97,15 @@ function submitScore(acc, b) {
   });
 }
 
-const entry = (r, rank, meId) => ({ rank, nick: r.nick, time: r.time, score: r.score, dist: r.dist, escaped: !!r.escaped, medal: r.medal, date: r.created_at, me: r.account_id === meId });
+const entry = (r, rank, meId) => ({ rank, nick: r.nick, verified: !!r.verified, time: r.time, score: r.score, dist: r.dist, escaped: !!r.escaped, medal: r.medal, date: r.created_at, me: r.account_id === meId });
 
 function listBoard(acc, track, mode) {
   const board = boardKey(track, mode);
-  const rows = q(`SELECT s.*, a.nick FROM scores s JOIN accounts a ON a.id = s.account_id WHERE s.board = ? AND a.banned = 0 ORDER BY ${ORDER[mode]} LIMIT 10`).all(board);
+  const rows = q(`SELECT s.*, a.nick, a.verified FROM scores s JOIN accounts a ON a.id = s.account_id WHERE s.board = ? AND a.banned = 0 ORDER BY ${ORDER[mode]} LIMIT 10`).all(board);
   const entries = rows.map((r, i) => entry(r, i + 1, acc?.id));
   let me = null;
   if (acc) {
-    const mine = q('SELECT s.*, a.nick FROM scores s JOIN accounts a ON a.id = s.account_id WHERE s.account_id = ? AND s.board = ?').get(acc.id, board);
+    const mine = q('SELECT s.*, a.nick, a.verified FROM scores s JOIN accounts a ON a.id = s.account_id WHERE s.account_id = ? AND s.board = ?').get(acc.id, board);
     if (mine) me = entry(mine, rankOf(board, mode, mine), acc.id);
   }
   const total = Number(q(`SELECT COUNT(*) AS n FROM scores WHERE board = ? AND ${NOT_BANNED}`).get(board).n);
@@ -146,6 +148,8 @@ O('POST', 'password', ({ acc, b }) => owner.resetPassword(acc, b.id, b.password)
 O('POST', 'ban', ({ acc, b }) => owner.ban(acc, b.id, !!b.on, b.reason));
 O('POST', 'score-delete', ({ acc, b }) => owner.deleteScore(acc, b.id, b.board));
 O('POST', 'delete', ({ acc, b }) => owner.deleteAccount(acc, b.id, b.confirm));
+O('POST', 'role', ({ acc, b }) => owner.setRole(acc, b.id, b.role));
+O('POST', 'verify', ({ acc, b }) => owner.setVerified(acc, b.id, !!b.on));
 O('GET', 'audit', () => owner.auditLog());
 route('GET', '/api/board', ({ acc, url }) => listBoard(acc, url.searchParams.get('track'), url.searchParams.get('mode')), false);
 

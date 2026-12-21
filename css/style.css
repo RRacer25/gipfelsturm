@@ -372,3 +372,11 @@ kbd { display: inline-block; min-width: 24px; padding: 2px 6px; margin-right: 4p
 .own-form button { min-height: 40px; padding: 0 14px; border-radius: 10px; background: var(--accent); font-weight: 700; font-size: 14px; }
 .own-form button.danger { background: #a8322a; }
 .own-banned { display: block; color: #ff8f7a !important; }
+
+/* Blauer Haken und Ränge */
+.vbadge { display: inline-flex; width: 1.05em; height: 1.05em; margin-left: 0.25em; vertical-align: -0.14em; flex: none; }
+.vbadge svg { width: 100%; height: 100%; display: block; }
+.rank-tag { display: inline-block; padding: 1px 7px; border-radius: 6px; font: 700 11px/1.5 var(--body); letter-spacing: 0.04em; text-transform: uppercase; vertical-align: 0.15em; }
+.rank-tag.mod { background: rgba(80, 170, 255, 0.2); color: #8fc8ff; }
+.rank-tag.owner { background: rgba(212, 175, 55, 0.25); color: #ffd965; }
+.acct-actions button .vbadge { font-size: 15px; }

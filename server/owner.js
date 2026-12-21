@@ -47,12 +47,12 @@ export function players(search, page) {
   const p = Math.max(0, Math.floor(Number(page) || 0));
   const s = String(search || '').trim().toLocaleLowerCase('de-DE');
   const rows = s
-    ? q('SELECT a.id, a.nick, a.created_at, a.last_login, a.banned, s.data FROM accounts a LEFT JOIN saves s ON s.account_id = a.id WHERE a.nick_key LIKE ? ORDER BY a.nick_key LIMIT 51 OFFSET ?').all(`%${s.replace(/[%_]/g, '')}%`, p * 50)
-    : q('SELECT a.id, a.nick, a.created_at, a.last_login, a.banned, s.data FROM accounts a LEFT JOIN saves s ON s.account_id = a.id ORDER BY a.last_login DESC LIMIT 51 OFFSET ?').all(p * 50);
+    ? q('SELECT a.id, a.nick, a.created_at, a.last_login, a.banned, a.role, a.verified, s.data FROM accounts a LEFT JOIN saves s ON s.account_id = a.id WHERE a.nick_key LIKE ? ORDER BY a.nick_key LIMIT 51 OFFSET ?').all(`%${s.replace(/[%_]/g, '')}%`, p * 50)
+    : q('SELECT a.id, a.nick, a.created_at, a.last_login, a.banned, a.role, a.verified, s.data FROM accounts a LEFT JOIN saves s ON s.account_id = a.id ORDER BY a.last_login DESC LIMIT 51 OFFSET ?').all(p * 50);
   const list = rows.slice(0, 50).map((r) => {
     let d = {};
     try { d = r.data ? JSON.parse(r.data) || {} : {}; } catch { /* leer */ }
-    return { id: r.id, nick: r.nick, createdAt: r.created_at, lastLogin: r.last_login, banned: !!r.banned, coins: d.coins || 0, stars: starsOf(d), owner: r.nick === config.ownerNick };
+    return { id: r.id, nick: r.nick, createdAt: r.created_at, lastLogin: r.last_login, banned: !!r.banned, coins: d.coins || 0, stars: starsOf(d), owner: r.nick === config.ownerNick, mod: r.role === 'mod', verified: !!r.verified };
   });
   return { list, more: rows.length > 50, page: p };
 }
@@ -64,6 +64,7 @@ export function player(id) {
   const sessions = Number(q('SELECT COUNT(*) AS n FROM sessions WHERE account_id = ? AND revoked = 0 AND expires_at > ?').get(a.id, now()).n);
   return {
     id: a.id, nick: a.nick, createdAt: a.created_at, lastLogin: a.last_login, banned: !!a.banned, banReason: a.ban_reason, owner: a.nick === config.ownerNick,
+    mod: a.role === 'mod', verified: !!a.verified,
     coins: data.coins || 0, stars: starsOf(data), medals: data.medals || {}, owned: Object.keys(data.owned || {}).length, sessions,
     scores: scores.map((s) => ({ board: s.board, time: s.time, score: s.score, dist: s.dist, escaped: !!s.escaped, medal: s.medal, date: s.created_at })),
   };
@@ -121,6 +122,24 @@ export function deleteAccount(actor, id, confirm) {
   if (confirm !== a.nick) throw bad('Zur Bestätigung den Namen genau eingeben.');
   removeAccount(a.id);
   audit(actor, 'account.delete', a.nick);
+  return { ok: true };
+}
+
+// Moderator-Rang (hat vorerst noch keine Rechte)
+export function setRole(actor, id, role) {
+  const a = getAcc(id);
+  protect(a, 'herabgestuft');
+  if (!['mod', 'player'].includes(role)) throw bad('Unbekannter Rang.');
+  q('UPDATE accounts SET role = ? WHERE id = ?').run(role, a.id);
+  audit(actor, role === 'mod' ? 'role.mod' : 'role.player', a.nick);
+  return { ok: true };
+}
+
+// Blauer Haken hinter dem Namen
+export function setVerified(actor, id, on) {
+  const a = getAcc(id);
+  q('UPDATE accounts SET verified = ? WHERE id = ?').run(on ? 1 : 0, a.id);
+  audit(actor, on ? 'verify' : 'unverify', a.nick);
   return { ok: true };
 }
 

@@ -210,6 +210,46 @@ test('Owner-Panel: nur für RRacer25, Name reserviert', async () => {
   assert.deepEqual(log.data.slice(0, 3).map((r) => r.action), ['account.delete', 'password.reset', 'unban']);
 });
 
+test('Owner vergibt Moderator-Rang und blauen Haken', async () => {
+  resetRateLimits();
+  const ot = (await call('/api/login', { nick: 'RRacer25', password: 'owner12345' })).data.token;
+  const p = await call('/api/register', { nick: 'Hakenfahrer', password: 'haken12345' });
+  const pid = p.data.profile.id, pt = p.data.token;
+  assert.equal(p.data.profile.role, 'player');
+  assert.equal(p.data.profile.verified, false);
+  // nur der Owner darf
+  assert.equal((await call('/api/owner/role', { id: pid, role: 'mod' }, pt)).status, 404);
+  assert.equal((await call('/api/owner/verify', { id: pid, on: true }, pt)).status, 404);
+  assert.equal((await call('/api/owner/role', { id: pid, role: 'mod' }, ot)).status, 200);
+  assert.equal((await call('/api/owner/verify', { id: pid, on: true }, ot)).status, 200);
+  const me = await call('/api/me', undefined, pt);
+  assert.equal(me.data.role, 'mod');
+  assert.equal(me.data.verified, true);
+  assert.equal(me.data.owner, undefined, 'Moderator ist kein Owner');
+  assert.equal((await call('/api/owner/overview', undefined, pt)).status, 404, 'Moderator hat (noch) keine Owner-Rechte');
+  // Haken in der Bestenliste
+  await call('/api/score', { track: 'adlerkamm', mode: 'tricks', score: 777, time: 90 }, pt);
+  const b = await call('/api/board?track=adlerkamm&mode=tricks');
+  assert.equal(b.data.entries.find((e) => e.nick === 'Hakenfahrer').verified, true);
+  // Owner-Detail zeigt beides
+  const d = await call(`/api/owner/player?id=${pid}`, undefined, ot);
+  assert.deepEqual([d.data.mod, d.data.verified], [true, true]);
+  // wieder entfernen
+  await call('/api/owner/role', { id: pid, role: 'player' }, ot);
+  await call('/api/owner/verify', { id: pid, on: false }, ot);
+  const me2 = await call('/api/me', undefined, pt);
+  assert.deepEqual([me2.data.role, me2.data.verified], ['player', false]);
+  assert.equal((await call('/api/owner/role', { id: pid, role: 'admin' }, ot)).status, 400, 'unbekannter Rang');
+  // Owner selbst: Rang bleibt Owner, Haken darf er sich geben
+  const oid = (await call('/api/me', undefined, ot)).data.id;
+  assert.equal((await call('/api/owner/role', { id: oid, role: 'player' }, ot)).status, 400);
+  assert.equal((await call('/api/owner/verify', { id: oid, on: true }, ot)).status, 200);
+  const om = await call('/api/me', undefined, ot);
+  assert.deepEqual([om.data.role, om.data.verified], ['owner', true]);
+  const log = await call('/api/owner/audit', undefined, ot);
+  assert.ok(log.data.some((r) => r.action === 'role.mod' && r.target === 'Hakenfahrer'));
+});
+
 test('Owner-Münzen haben beim Zusammenführen Vorrang', () => {
   const server = { coins: 10, _ownerAt: 500 };
   const local = { coins: 300 };

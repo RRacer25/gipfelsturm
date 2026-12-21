@@ -32,6 +32,9 @@ const store_hasGuestProgress = () => {
   const g = storeRef.guestSnapshot();
   return !!(g.coins || g.stars || g.medals || (g.board && Object.keys(g.board).length));
 };
+// Blauer Haken hinter dem Namen (vom Owner vergeben)
+export const badge = (on) => (on ? '<span class="vbadge" title="Verifiziert" aria-label="verifiziert"><svg viewBox="0 0 24 24"><path d="M12 1.5l2.6 1.9 3.2-.1 1 3 2.6 1.9-1 3.1 1 3.1-2.6 1.9-1 3-3.2-.1L12 22.5l-2.6-1.9-3.2.1-1-3-2.6-1.9 1-3.1-1-3.1 2.6-1.9 1-3 3.2.1z" fill="#1d8cf8"/><path d="M7.4 12.3l3 3 6.2-6.4" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></span>' : '');
+export const ROLE_LABEL = { owner: 'Owner', mod: 'Moderator', player: 'Spieler' };
 const coin = (n) => `<span class="coin-ico"></span>${Math.round(n).toLocaleString('de-DE')}`;
 const starsHtml = (have, n) => `<span class="stars-inline">${Array.from({ length: n }, (_, i) => (have[i] ? '★' : '<i>★</i>')).join('')}</span>`;
 const MODE_ICON = { race: '⏱', tricks: '🤸', avalanche: '🏔' };
@@ -284,7 +287,7 @@ export class UI {
     for (const x of $('#boardSrc').children) x.classList.toggle('on', x.dataset.src === src);
     const main = (e) => (by === 'time' ? fmtTime(e.time) : by === 'score' ? e.score.toLocaleString('de-DE') : e.escaped ? 'Entkommen' : `${Math.round(e.dist * 100)} %`);
     const sub = (e) => (by === 'time' ? `${(e.score || 0).toLocaleString('de-DE')} Pkt.` : by === 'score' ? (e.coins != null ? `${e.coins} Münzen` : fmtTime(e.time)) : fmtTime(e.time));
-    const row = (e, rank) => `<div class="row-entry ${e.me ? 'me' : ''}"><span class="rk">${rank}</span><span class="nm">${e.medal ? `<span class="medal-dot ${e.medal}"></span>` : ''}${esc(e.name || e.nick || 'Fahrer')}</span>
+    const row = (e, rank) => `<div class="row-entry ${e.me ? 'me' : ''}"><span class="rk">${rank}</span><span class="nm">${e.medal ? `<span class="medal-dot ${e.medal}"></span>` : ''}${esc(e.name || e.nick || 'Fahrer')}${badge(e.verified)}</span>
           <span class="v">${main(e)}</span>
           <span class="v2">${sub(e)}<br>${new Date(e.date).toLocaleDateString('de-DE')}</span></div>`;
     if (src === 'local') {
@@ -317,7 +320,7 @@ export class UI {
     const sub = a
       ? account.status === 'expired' ? 'Bitte neu anmelden' : account.online ? (account.status === 'error' ? 'Speichern fehlgeschlagen' : 'Online gespeichert') : 'Offline'
       : 'Anmelden / Konto erstellen';
-    chip.innerHTML = `<span class="av ${a ? '' : 'guest'}">${a ? esc(a.nick[0].toUpperCase()) : '?'}</span><span><span class="nm">${a ? esc(a.nick) : 'Gast'}</span><small>${sub}</small></span>`;
+    chip.innerHTML = `<span class="av ${a ? '' : 'guest'}">${a ? esc(a.nick[0].toUpperCase()) : '?'}</span><span><span class="nm">${a ? esc(a.nick) : 'Gast'}${badge(a?.verified)}</span><small>${sub}</small></span>`;
   }
 
   bindAccount() {
@@ -421,8 +424,9 @@ export class UI {
     this.renderAccountStatus();
     const pr = g.progress;
     const av = (n, guest) => `<span class="av ${guest ? 'guest' : ''}">${guest ? '?' : esc(n[0].toUpperCase())}</span>`;
-    let html = `<div class="acct-card">${av(a?.nick, !a)}<div><b>${a ? esc(a.nick) : 'Gast'}</b>
-      <small>${coin(pr.coins)} · <span class="stars-inline">★</span> ${pr.totalStars()} · ${a ? (account.online ? 'Fortschritt wird online gespeichert' : 'offline, wird später gespeichert') : 'Fortschritt nur auf diesem Gerät'}</small></div></div>`;
+    const rank = a && a.role && a.role !== 'player' ? ` · <span class="rank-tag ${a.role}">${ROLE_LABEL[a.role]}</span>` : '';
+    let html = `<div class="acct-card">${av(a?.nick, !a)}<div><b>${a ? esc(a.nick) : 'Gast'}${badge(a?.verified)}</b>
+      <small>${coin(pr.coins)} · <span class="stars-inline">★</span> ${pr.totalStars()}${rank} · ${a ? (account.online ? 'Fortschritt wird online gespeichert' : 'offline, wird später gespeichert') : 'Fortschritt nur auf diesem Gerät'}</small></div></div>`;
     if (!account.serverConfigured) {
       html += '<p class="note">Online-Konten sind auf dieser Seite noch nicht eingerichtet. Du spielst als Gast, dein Fortschritt bleibt auf diesem Gerät.</p>';
     } else if (!account.online) {
@@ -435,7 +439,7 @@ export class UI {
     html += '<h3>Konto wechseln</h3><div class="acct-list">';
     for (const x of account.accounts) {
       const on = a && x.id === a.id;
-      html += `<div class="acct-row ${on ? 'on' : ''}">${av(x.nick)}<span class="nm">${esc(x.nick)}${on ? ' · aktiv' : ''}</span>
+      html += `<div class="acct-row ${on ? 'on' : ''}">${av(x.nick)}<span class="nm">${esc(x.nick)}${badge(x.verified)}${on ? ' · aktiv' : ''}</span>
         ${on ? '' : `<button class="go" data-acc="switch" data-id="${x.id}">Wechseln</button>`}
         <button class="x" data-acc="forget" data-id="${x.id}" title="Von diesem Gerät entfernen" aria-label="${esc(x.nick)} von diesem Gerät entfernen">✕</button></div>`;
     }

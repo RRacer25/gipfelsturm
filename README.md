@@ -37,6 +37,8 @@ Nur das Konto **RRacer25** sieht im Menü den Knopf „Owner-Panel“. Der Serve
 
 - Übersicht: Anzahl Konten, neue und aktive Spieler, Sperren, Bestenlisten-Einträge
 - Spielerliste mit Suche, pro Spieler: Münzen geben/abziehen/setzen, Bestenlisten-Einträge löschen, Passwort zurücksetzen (es gibt keine E-Mail), sperren/entsperren mit Grund, Konto löschen (mit Namensbestätigung)
+- Ränge: Moderator vergeben und entfernen (hat vorerst noch keine besonderen Rechte)
+- Blauer Haken (verifiziert): wird hinter dem Namen angezeigt, z. B. in der Online-Bestenliste und beim Konto
 - Protokoll aller Owner-Aktionen
 
 ### Kostenlos bei Cloudflare betreiben

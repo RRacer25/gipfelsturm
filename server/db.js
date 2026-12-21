@@ -8,6 +8,8 @@ CREATE TABLE IF NOT EXISTS accounts (
   nick_key TEXT,                   -- Name klein geschrieben (nur zum bequemen Anmelden)
   banned INTEGER NOT NULL DEFAULT 0,
   ban_reason TEXT,
+  role TEXT NOT NULL DEFAULT 'player',   -- 'player' oder 'mod' (der Owner ergibt sich aus dem Namen)
+  verified INTEGER NOT NULL DEFAULT 0,   -- blauer Haken
   pass_hash TEXT NOT NULL,
   created_at INTEGER NOT NULL,
   last_login INTEGER
@@ -64,6 +66,12 @@ function migrate() {
   } catch {
     driver.exec('ALTER TABLE accounts ADD COLUMN banned INTEGER NOT NULL DEFAULT 0');
     driver.exec('ALTER TABLE accounts ADD COLUMN ban_reason TEXT');
+  }
+  try {
+    driver.prepare('SELECT role, verified FROM accounts LIMIT 1').all();
+  } catch {
+    driver.exec("ALTER TABLE accounts ADD COLUMN role TEXT NOT NULL DEFAULT 'player'");
+    driver.exec('ALTER TABLE accounts ADD COLUMN verified INTEGER NOT NULL DEFAULT 0');
   }
   driver.exec('DROP INDEX IF EXISTS idx_accounts_key');
   for (const r of driver.prepare('SELECT id, nick, nick_norm, nick_key FROM accounts').all()) {

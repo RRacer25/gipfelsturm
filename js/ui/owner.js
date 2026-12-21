@@ -1,12 +1,12 @@
 // Owner-Panel: wird nur für das Owner-Konto geladen. Alle Aktionen prüft der Server noch einmal.
 import { account } from '../core/account.js';
-import { fmtTime } from './ui.js';
+import { fmtTime, badge } from './ui.js';
 
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const date = (t) => (t ? new Date(t).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit' }) : '–');
 const num = (n) => Number(n || 0).toLocaleString('de-DE');
 const MODE = { race: 'Zeitrennen', tricks: 'Trick-Attacke', avalanche: 'Lawinen-Flucht' };
-const ACTION = { 'coins.add': 'Münzen gegeben', 'coins.set': 'Münzen gesetzt', 'password.reset': 'Passwort zurückgesetzt', ban: 'Gesperrt', unban: 'Entsperrt', 'score.delete': 'Bestenlisten-Eintrag gelöscht', 'account.delete': 'Konto gelöscht' };
+const ACTION = { 'role.mod': 'Zum Moderator gemacht', 'role.player': 'Moderator-Rang entfernt', verify: 'Blauen Haken vergeben', unverify: 'Blauen Haken entfernt', 'coins.add': 'Münzen gegeben', 'coins.set': 'Münzen gesetzt', 'password.reset': 'Passwort zurückgesetzt', ban: 'Gesperrt', unban: 'Entsperrt', 'score.delete': 'Bestenlisten-Eintrag gelöscht', 'account.delete': 'Konto gelöscht' };
 
 let ui = null;
 let el = null;
@@ -81,7 +81,7 @@ async function loadList(page = 0) {
     if (!body().querySelector('#ownList')) return;
     box.innerHTML = r.list.length
       ? `<div class="acct-list">${r.list.map((p) => `<button class="acct-row own-row ${p.banned ? 'banned' : ''}" data-id="${p.id}">
-          <span class="nm">${p.owner ? '★ ' : ''}${esc(p.nick)}${p.banned ? ' · gesperrt' : ''}</span>
+          <span class="nm">${p.owner ? '★ ' : ''}${esc(p.nick)}${badge(p.verified)}${p.mod ? ' <span class="rank-tag mod">Mod</span>' : ''}${p.banned ? ' · gesperrt' : ''}</span>
           <small><span class="coin-ico"></span>${num(p.coins)} · ★ ${p.stars} · zuletzt ${date(p.lastLogin)}</small></button>`).join('')}</div>
         <div class="acct-actions" style="margin-top:8px">${page ? '<button data-page="-1">‹ Zurück</button>' : ''}${r.more ? '<button data-page="1">Weiter ›</button>' : ''}</div>`
       : '<p class="note">Keine Spieler gefunden.</p>';
@@ -107,10 +107,16 @@ async function renderPlayer(id) {
   try { p = await account.api(`/api/owner/player?id=${id}`); } catch (e) { return fail(e); }
   const back = tab === 'overview' ? 'Übersicht' : 'Spielerliste';
   body().innerHTML = `<div class="acct-actions"><button data-a="back">‹ ${back}</button></div>
-    <div class="acct-card" style="margin-top:10px"><span class="av">${esc(p.nick[0].toUpperCase())}</span><div><b>${p.owner ? '★ ' : ''}${esc(p.nick)}</b>
+    <div class="acct-card" style="margin-top:10px"><span class="av">${esc(p.nick[0].toUpperCase())}</span><div><b>${p.owner ? '★ ' : ''}${esc(p.nick)}${badge(p.verified)}</b>${p.owner ? ' <span class="rank-tag owner">Owner</span>' : p.mod ? ' <span class="rank-tag mod">Moderator</span>' : ''}
       <small>Konto Nr. ${p.id} · seit ${date(p.createdAt)} · zuletzt ${date(p.lastLogin)} · ${p.sessions} angemeldete Geräte</small>
       ${p.banned ? `<small class="own-banned">Gesperrt${p.banReason ? `: ${esc(p.banReason)}` : ''}</small>` : ''}</div></div>
     <div class="fin-grid own-grid" style="margin-top:10px"><div><small>Münzen</small><b>${num(p.coins)}</b></div><div><small>Sterne</small><b>${p.stars}</b></div><div><small>Gekaufte Teile</small><b>${p.owned}</b></div><div><small>Medaillen</small><b>${Object.keys(p.medals).length}</b></div></div>
+    <h3>Rang und Haken</h3>
+    <div class="acct-actions">
+      ${p.owner ? '' : `<button data-a="mod" class="${p.mod ? '' : 'primary'}">${p.mod ? 'Moderator-Rang entfernen' : 'Zum Moderator machen'}</button>`}
+      <button data-a="verify" class="${p.verified ? '' : 'primary'}">${p.verified ? 'Blauen Haken entfernen' : 'Blauen Haken vergeben'} ${badge(true)}</button>
+    </div>
+    <p class="note" style="margin-top:6px">Moderatoren haben noch keine besonderen Rechte. Der blaue Haken steht hinter dem Namen, zum Beispiel in der Bestenliste.</p>
     <h3>Münzen</h3>
     <div class="row2 own-form"><input id="ownCoins" type="number" inputmode="numeric" placeholder="Anzahl, z. B. 100"><button data-a="add">Geben</button><button data-a="sub">Abziehen</button><button data-a="set">Setzen</button></div>
     <h3>Bestenliste</h3>
@@ -136,6 +142,14 @@ async function renderPlayer(id) {
             await renderPlayer(id);
             return msg(`${p.nick} hat jetzt ${num(r.coins)} Münzen. Der Spieler sieht sie beim nächsten Öffnen des Spiels.`, 'ok');
           }
+          case 'mod':
+            await account.api('/api/owner/role', { id, role: p.mod ? 'player' : 'mod' });
+            await renderPlayer(id);
+            return msg(p.mod ? `${p.nick} ist kein Moderator mehr.` : `${p.nick} ist jetzt Moderator.`, 'ok');
+          case 'verify':
+            await account.api('/api/owner/verify', { id, on: !p.verified });
+            await renderPlayer(id);
+            return msg(p.verified ? 'Blauer Haken entfernt.' : `${p.nick} hat jetzt den blauen Haken. Er sieht ihn beim nächsten Öffnen des Spiels.`, 'ok');
           case 'score':
             if (!confirm(`Eintrag von ${p.nick} aus der Bestenliste löschen?`)) return;
             await account.api('/api/owner/score-delete', { id, board: b.dataset.board });

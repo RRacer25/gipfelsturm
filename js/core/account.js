@@ -146,6 +146,8 @@ class AccountManager {
       const a = this.current;
       a.nick = me.nick;
       a.owner = !!me.owner;
+      a.verified = !!me.verified;
+      a.role = me.role;
       this.save();
       await this.pull();
     } catch (e) {
@@ -241,7 +243,7 @@ class AccountManager {
   remember(r) {
     const list = this.state.list.filter((a) => a.id !== r.profile.id);
     const prev = this.state.list.find((a) => a.id === r.profile.id);
-    list.unshift({ id: r.profile.id, nick: r.profile.nick, token: r.token, owner: !!r.profile.owner, rev: prev?.rev || 0, dirty: prev?.dirty || false });
+    list.unshift({ id: r.profile.id, nick: r.profile.nick, token: r.token, owner: !!r.profile.owner, verified: !!r.profile.verified, role: r.profile.role, rev: prev?.rev || 0, dirty: prev?.dirty || false });
     this.state.list = list;
     this.state.active = r.profile.id;
     this.save();
