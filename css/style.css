@@ -353,3 +353,22 @@ kbd { display: inline-block; min-width: 24px; padding: 2px 6px; margin-right: 4p
 .name-hint:empty { display: none; }
 .name-hint.ok { color: #7be0a0; }
 .name-hint.bad { color: #ff8f7a; }
+
+/* ---------- Owner-Panel ---------- */
+.menu-nav button.owner-btn { border-color: rgba(212, 175, 55, 0.7); background: linear-gradient(90deg, rgba(212, 175, 55, 0.28), rgba(10, 15, 22, 0.55)); }
+.menu-nav button.owner-btn b { color: #ffd965; }
+.owner-panel { max-height: 100%; }
+.owner-tag { color: #ffd965; }
+.own-body { overflow-y: auto; margin-top: 12px; padding-right: 4px; }
+.own-grid { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
+.own-row { width: 100%; text-align: left; cursor: pointer; }
+.own-row small, .acct-row small { color: var(--mute); font-size: 12px; white-space: nowrap; }
+.own-row.banned .nm { color: #ff8f7a; }
+.own-row:hover { border-color: rgba(255, 255, 255, 0.35); }
+.own-search { margin-bottom: 10px; display: flex; }
+.own-search input { flex: 1; }
+.own-form { display: flex; gap: 8px; flex-wrap: wrap; margin: 6px 0; }
+.own-form input { flex: 1 1 200px; font: 16px var(--body); color: var(--ink); background: var(--glass-2); border: 1px solid var(--line); border-radius: 10px; padding: 9px 12px; }
+.own-form button { min-height: 40px; padding: 0 14px; border-radius: 10px; background: var(--accent); font-weight: 700; font-size: 14px; }
+.own-form button.danger { background: #a8322a; }
+.own-banned { display: block; color: #ff8f7a !important; }

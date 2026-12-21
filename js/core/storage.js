@@ -4,7 +4,8 @@
 // Der Gast nutzt das ursprüngliche Fach, damit alter Fortschritt erhalten bleibt.
 
 const DEVICE_KEY = 'gipfelsturm.v1';
-export const PROFILE_KEYS = ['coins', 'owned', 'stars', 'medals', 'modeBest', 'look', 'name', 'board'];
+// _ownerAt: Zeitpunkt der letzten Münz-Änderung durch den Owner
+export const PROFILE_KEYS = ['coins', 'owned', 'stars', 'medals', 'modeBest', 'look', 'name', 'board', '_ownerAt'];
 export const isProfileKey = (k) => PROFILE_KEYS.includes(k) || k.startsWith('ghost.');
 export const profileStorageKey = (accountId) => (accountId ? `gipfelsturm.acc.${accountId}` : DEVICE_KEY);
 

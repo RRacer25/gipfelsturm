@@ -31,6 +31,14 @@ Wie bei Apfeljagd: Anmelden und Registrieren mit Name und Passwort, Konto wechse
 - Passwörter werden mit scrypt gespeichert, Sitzungen nur als Hash. Falsche Anmeldungen sind begrenzt (8 pro Name, 30 pro IP in 15 Minuten).
 - Geisterfahrer bleiben auf dem jeweiligen Gerät (zu groß für die Cloud).
 
+### Owner-Panel
+
+Nur das Konto **RRacer25** sieht im Menü den Knopf „Owner-Panel“. Der Server prüft bei jeder Owner-Aktion, ob wirklich dieses Konto angemeldet ist; für alle anderen gibt es die Owner-Adressen gar nicht. Der Name ist reserviert (in jeder Schreibweise) und das Owner-Konto kann weder gelöscht noch gesperrt werden. Ein anderer Owner-Name lässt sich über die Variable `OWNER_NICK` einstellen.
+
+- Übersicht: Anzahl Konten, neue und aktive Spieler, Sperren, Bestenlisten-Einträge
+- Spielerliste mit Suche, pro Spieler: Münzen geben/abziehen/setzen, Bestenlisten-Einträge löschen, Passwort zurücksetzen (es gibt keine E-Mail), sperren/entsperren mit Grund, Konto löschen (mit Namensbestätigung)
+- Protokoll aller Owner-Aktionen
+
 ### Kostenlos bei Cloudflare betreiben
 
 1. Bei https://dash.cloudflare.com anmelden (dasselbe Konto wie für Apfeljagd geht).

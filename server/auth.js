@@ -40,8 +40,13 @@ const NICK_RULE = 'Name: 3–16 Zeichen, Buchstaben, Zahlen, Leerzeichen, _ - .'
 
 // Ist der Name gültig und noch frei? Gesperrt ist nur der genau gleiche Name
 // („Max 1“ und „max 1“ sind zwei verschiedene Namen).
+export const isOwner = (acc) => !!acc && acc.nick === config.ownerNick && !acc.banned;
+const reserved = (nick) => normalizeNick(nick) === normalizeNick(config.ownerNick);
+
 export function nameStatus(nick) {
   if (!validNick(nick)) return { valid: false, free: false, message: NICK_RULE };
+  // Der Owner-Name ist reserviert (in jeder Schreibweise), damit sich niemand als Owner ausgeben kann
+  if (reserved(nick)) return { valid: true, free: false, message: 'Dieser Name ist reserviert.' };
   if (q('SELECT 1 AS x FROM accounts WHERE nick_norm = ?').get(cleanNick(nick))) return { valid: true, free: false, message: 'Dieser Name ist schon vergeben.' };
   return { valid: true, free: true, message: 'Der Name ist noch frei.' };
 }
@@ -79,6 +84,8 @@ export function login(nick, password, ip = '?', device = '') {
     hit(`nick:${norm}`); hit(`ip:${ip}`);
     throw new HttpError(401, 'Name oder Passwort falsch.');
   }
+  const full = q('SELECT banned, ban_reason FROM accounts WHERE id = ?').get(acc.id);
+  if (full.banned) throw new HttpError(403, `Dieses Konto ist gesperrt${full.ban_reason ? `: ${full.ban_reason}` : '.'}`);
   attempts.delete(`nick:${norm}`);
   q('UPDATE accounts SET last_login = ? WHERE id = ?').run(now(), acc.id);
   return { id: acc.id, session: createSession(acc.id, device) };
@@ -96,7 +103,9 @@ export function accountFromToken(t) {
   if (!t) return null;
   const s = q('SELECT account_id, expires_at, revoked FROM sessions WHERE token_hash = ?').get(sha256(t));
   if (!s || s.revoked || s.expires_at < now()) return null;
-  return q('SELECT * FROM accounts WHERE id = ?').get(s.account_id) || null;
+  const acc = q('SELECT * FROM accounts WHERE id = ?').get(s.account_id);
+  if (!acc || acc.banned) return null;
+  return acc;
 }
 
 export function revokeSession(t) { q('UPDATE sessions SET revoked = 1 WHERE token_hash = ?').run(sha256(t)); }
@@ -111,8 +120,13 @@ export function changePassword(accountId, oldPw, newPw) {
 }
 
 export function deleteAccount(accountId, pw) {
-  const acc = q('SELECT pass_hash FROM accounts WHERE id = ?').get(accountId);
+  const acc = q('SELECT nick, pass_hash FROM accounts WHERE id = ?').get(accountId);
   if (!verifyPassword(String(pw ?? ''), acc.pass_hash)) throw new HttpError(401, 'Passwort falsch.');
+  if (acc.nick === config.ownerNick) throw new HttpError(403, 'Das Owner-Konto kann nicht gelöscht werden.');
+  removeAccount(accountId);
+}
+
+export function removeAccount(accountId) {
   tx(() => {
     q('DELETE FROM scores WHERE account_id = ?').run(accountId);
     q('DELETE FROM saves WHERE account_id = ?').run(accountId);

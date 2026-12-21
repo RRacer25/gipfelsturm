@@ -18,6 +18,13 @@ function loadState() {
 export function mergeSaves(a = {}, b = {}) {
   const out = { ...a, ...b };
   out.coins = Math.max(a.coins || 0, b.coins || 0);
+  // Hat der Owner die Münzen geändert, gilt sein Wert
+  const oa = a._ownerAt || 0, ob = b._ownerAt || 0;
+  if (oa !== ob) {
+    const w = oa > ob ? a : b;
+    out.coins = w.coins || 0;
+    out._ownerAt = Math.max(oa, ob);
+  }
   out.owned = { ...(a.owned || {}), ...(b.owned || {}) };
   const stars = { ...(a.stars || {}) };
   for (const [t, l] of Object.entries(b.stars || {})) {
@@ -63,6 +70,11 @@ class AccountManager {
 
   get current() {
     return this.state.list.find((a) => a.id === this.state.active) || null;
+  }
+
+  // Owner-Konto? (der Server prüft das bei jeder Owner-Aktion selbst noch einmal)
+  get isOwner() {
+    return !!this.current?.owner && !!this.current?.token;
   }
 
   get accounts() {
@@ -130,6 +142,11 @@ class AccountManager {
     }
     if (!this.online || !this.current?.token) return;
     try {
+      const me = await this.api('/api/me');
+      const a = this.current;
+      a.nick = me.nick;
+      a.owner = !!me.owner;
+      this.save();
       await this.pull();
     } catch (e) {
       if (e.status === 401) this.expire();
@@ -224,7 +241,7 @@ class AccountManager {
   remember(r) {
     const list = this.state.list.filter((a) => a.id !== r.profile.id);
     const prev = this.state.list.find((a) => a.id === r.profile.id);
-    list.unshift({ id: r.profile.id, nick: r.profile.nick, token: r.token, rev: prev?.rev || 0, dirty: prev?.dirty || false });
+    list.unshift({ id: r.profile.id, nick: r.profile.nick, token: r.token, owner: !!r.profile.owner, rev: prev?.rev || 0, dirty: prev?.dirty || false });
     this.state.list = list;
     this.state.active = r.profile.id;
     this.save();

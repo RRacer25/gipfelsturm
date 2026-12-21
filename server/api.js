@@ -3,6 +3,7 @@ import { HttpError, bad, notFound, now } from './util.js';
 import { config } from './config.js';
 import * as auth from './auth.js';
 import { q, tx } from './db.js';
+import * as owner from './owner.js';
 
 const MAX_SAVE = 200_000; // Zeichen; Spielstand ohne Geister ist deutlich kleiner
 const MODES = ['race', 'tricks', 'avalanche'];
@@ -13,7 +14,8 @@ function parseBody(text) {
   try { return JSON.parse(text); } catch { throw bad('Ungültiges JSON.'); }
 }
 
-const profile = (acc) => ({ id: acc.id, nick: acc.nick, createdAt: acc.created_at });
+const profile = (acc) => ({ id: acc.id, nick: acc.nick, createdAt: acc.created_at, ...(auth.isOwner(acc) ? { owner: true } : {}) });
+const NOT_BANNED = 'account_id NOT IN (SELECT id FROM accounts WHERE banned = 1)';
 
 function loadSave(accountId) {
   const r = q('SELECT data, rev, updated_at FROM saves WHERE account_id = ?').get(accountId);
@@ -61,9 +63,9 @@ function better(mode, a, b) {
 }
 function rankOf(board, mode, e) {
   let r;
-  if (mode === 'race') r = q('SELECT COUNT(*) AS n FROM scores WHERE board = ? AND (time < ? OR (time = ? AND created_at < ?))').get(board, e.time, e.time, e.created_at);
-  else if (mode === 'tricks') r = q('SELECT COUNT(*) AS n FROM scores WHERE board = ? AND (score > ? OR (score = ? AND created_at < ?))').get(board, e.score, e.score, e.created_at);
-  else r = q('SELECT COUNT(*) AS n FROM scores WHERE board = ? AND (escaped > ? OR (escaped = ? AND (dist > ? OR (dist = ? AND (time < ? OR (time = ? AND created_at < ?))))))')
+  if (mode === 'race') r = q(`SELECT COUNT(*) AS n FROM scores WHERE board = ? AND ${NOT_BANNED} AND (time < ? OR (time = ? AND created_at < ?))`).get(board, e.time, e.time, e.created_at);
+  else if (mode === 'tricks') r = q(`SELECT COUNT(*) AS n FROM scores WHERE board = ? AND ${NOT_BANNED} AND (score > ? OR (score = ? AND created_at < ?))`).get(board, e.score, e.score, e.created_at);
+  else r = q(`SELECT COUNT(*) AS n FROM scores WHERE board = ? AND ${NOT_BANNED} AND (escaped > ? OR (escaped = ? AND (dist > ? OR (dist = ? AND (time < ? OR (time = ? AND created_at < ?))))))`)
     .get(board, e.escaped, e.escaped, e.dist, e.dist, e.time, e.time, e.created_at);
   return Number(r.n) + 1;
 }
@@ -97,14 +99,14 @@ const entry = (r, rank, meId) => ({ rank, nick: r.nick, time: r.time, score: r.s
 
 function listBoard(acc, track, mode) {
   const board = boardKey(track, mode);
-  const rows = q(`SELECT s.*, a.nick FROM scores s JOIN accounts a ON a.id = s.account_id WHERE s.board = ? ORDER BY ${ORDER[mode]} LIMIT 10`).all(board);
+  const rows = q(`SELECT s.*, a.nick FROM scores s JOIN accounts a ON a.id = s.account_id WHERE s.board = ? AND a.banned = 0 ORDER BY ${ORDER[mode]} LIMIT 10`).all(board);
   const entries = rows.map((r, i) => entry(r, i + 1, acc?.id));
   let me = null;
   if (acc) {
     const mine = q('SELECT s.*, a.nick FROM scores s JOIN accounts a ON a.id = s.account_id WHERE s.account_id = ? AND s.board = ?').get(acc.id, board);
     if (mine) me = entry(mine, rankOf(board, mode, mine), acc.id);
   }
-  const total = Number(q('SELECT COUNT(*) AS n FROM scores WHERE board = ?').get(board).n);
+  const total = Number(q(`SELECT COUNT(*) AS n FROM scores WHERE board = ? AND ${NOT_BANNED}`).get(board).n);
   return { entries, me, total };
 }
 
@@ -134,6 +136,17 @@ route('POST', '/api/delete', ({ acc, b }) => { auth.deleteAccount(acc.id, b.pass
 route('GET', '/api/save', ({ acc }) => loadSave(acc.id));
 route('POST', '/api/save', ({ acc, b }) => storeSave(acc.id, b.data, b.baseRev));
 route('POST', '/api/score', ({ acc, b }) => submitScore(acc, b));
+// Owner-Panel: jede Route prüft serverseitig, ob das Owner-Konto angemeldet ist
+const O = (method, name, fn) => route(method, `/api/owner/${name}`, (ctx) => { owner.assertOwner(ctx.acc); return fn(ctx); });
+O('GET', 'overview', () => owner.overview());
+O('GET', 'players', ({ url }) => owner.players(url.searchParams.get('q'), url.searchParams.get('page')));
+O('GET', 'player', ({ url }) => owner.player(Number(url.searchParams.get('id'))));
+O('POST', 'coins', ({ acc, b }) => owner.coins(acc, b.id, b.op, b.amount));
+O('POST', 'password', ({ acc, b }) => owner.resetPassword(acc, b.id, b.password));
+O('POST', 'ban', ({ acc, b }) => owner.ban(acc, b.id, !!b.on, b.reason));
+O('POST', 'score-delete', ({ acc, b }) => owner.deleteScore(acc, b.id, b.board));
+O('POST', 'delete', ({ acc, b }) => owner.deleteAccount(acc, b.id, b.confirm));
+O('GET', 'audit', () => owner.auditLog());
 route('GET', '/api/board', ({ acc, url }) => listBoard(acc, url.searchParams.get('track'), url.searchParams.get('mode')), false);
 
 // CORS: die GitHub-Pages-Version ruft die API von einer anderen Adresse auf.

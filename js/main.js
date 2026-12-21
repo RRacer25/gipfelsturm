@@ -181,7 +181,7 @@ class Game {
 
   // ---------- Bildschirme ----------
   onScreen(id) {
-    if (id === 'menu' || id === 'tracks' || id === 'board' || id === 'auth' || id === 'account' || (id === 'settings' && this.mode !== 'paused')) {
+    if (id === 'menu' || id === 'tracks' || id === 'board' || id === 'auth' || id === 'account' || id === 'owner' || (id === 'settings' && this.mode !== 'paused')) {
       if (this.mode !== 'loading') this.mode = 'menu';
       this.ui.setHud(false);
       this.audio.setMusic(this.settings.menuMusic);

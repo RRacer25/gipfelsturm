@@ -2,7 +2,8 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { start } from '../server/node.js';
-import { resetRateLimits } from '../server/auth.js';
+import { resetRateLimits, hashPassword } from '../server/auth.js';
+import { q } from '../server/db.js';
 import { mergeSaves } from '../js/core/account.js';
 
 let server, base;
@@ -148,6 +149,72 @@ test('CORS nur für erlaubte Seiten, Server-Dateien nicht abrufbar', async () =>
   assert.equal((await fetch(base + '/server/auth.js')).status, 404);
   assert.equal((await fetch(base + '/package.json')).status, 404);
   assert.equal((await fetch(base + '/js/../server/auth.js')).status, 404);
+});
+
+test('Owner-Panel: nur für RRacer25, Name reserviert', async () => {
+  resetRateLimits();
+  // Das Owner-Konto gibt es auf dem echten Server schon; hier direkt anlegen
+  q("INSERT INTO accounts (nick, nick_norm, nick_key, pass_hash, created_at, last_login) VALUES ('RRacer25', 'RRacer25', 'rracer25', ?, 1, 1)").run(hashPassword('owner12345'));
+  for (const n of ['RRacer25', 'rracer25', 'RRACER25', ' RRacer25 ']) {
+    assert.equal((await call('/api/register', { nick: n, password: 'fake123456' })).status, 409, `${n} ist reserviert`);
+  }
+  const ow = await call('/api/login', { nick: 'RRacer25', password: 'owner12345' });
+  assert.equal(ow.data.profile.owner, true);
+  const ot = ow.data.token;
+  const pl = await call('/api/register', { nick: 'Spieler X', password: 'spieler123', save: { coins: 50 } });
+  const pt = pl.data.token, pid = pl.data.profile.id;
+  assert.equal(pl.data.profile.owner, undefined, 'normale Spieler sind kein Owner');
+  // Normale Spieler und Gäste kommen nicht ans Panel
+  for (const path of ['/api/owner/overview', '/api/owner/players', `/api/owner/player?id=${pid}`, '/api/owner/audit']) {
+    assert.equal((await call(path, undefined, pt)).status, 404);
+    assert.equal((await call(path)).status, 401);
+  }
+  assert.equal((await call('/api/owner/coins', { id: pid, op: 'set', amount: 999999 }, pt)).status, 404);
+  // Owner sieht alles
+  const ov = await call('/api/owner/overview', undefined, ot);
+  assert.ok(ov.data.accounts >= 2);
+  const list = await call(`/api/owner/players?q=${encodeURIComponent('spieler x')}`, undefined, ot);
+  assert.equal(list.data.list[0].nick, 'Spieler X');
+  assert.equal(list.data.list[0].coins, 50);
+  // Münzen
+  assert.equal((await call('/api/owner/coins', { id: pid, op: 'add', amount: 25 }, ot)).data.coins, 75);
+  assert.equal((await call('/api/owner/coins', { id: pid, op: 'set', amount: 10 }, ot)).data.coins, 10);
+  const save = await call('/api/save', undefined, pt);
+  assert.equal(save.data.data.coins, 10);
+  assert.ok(save.data.data._ownerAt > 0, 'Spiel erkennt die Owner-Änderung');
+  // Bestenliste
+  await call('/api/score', { track: 'snowpark', mode: 'race', time: 50 }, pt);
+  assert.equal((await call('/api/owner/score-delete', { id: pid, board: 'snowpark:race' }, ot)).status, 200);
+  assert.ok(!(await call('/api/board?track=snowpark&mode=race')).data.entries.some((e) => e.nick === 'Spieler X'));
+  // Sperren
+  await call('/api/score', { track: 'snowpark', mode: 'race', time: 51 }, pt);
+  assert.equal((await call('/api/owner/ban', { id: pid, on: true, reason: 'Schummeln' }, ot)).status, 200);
+  assert.equal((await call('/api/me', undefined, pt)).status, 401, 'gesperrt: abgemeldet');
+  const lb = await call('/api/login', { nick: 'Spieler X', password: 'spieler123' });
+  assert.equal(lb.status, 403);
+  assert.match(lb.data.error, /Schummeln/);
+  assert.ok(!(await call('/api/board?track=snowpark&mode=race')).data.entries.some((e) => e.nick === 'Spieler X'), 'gesperrt: nicht in der Bestenliste');
+  await call('/api/owner/ban', { id: pid, on: false }, ot);
+  // Passwort zurücksetzen
+  assert.equal((await call('/api/owner/password', { id: pid, password: 'neu1234567' }, ot)).status, 200);
+  assert.equal((await call('/api/login', { nick: 'Spieler X', password: 'neu1234567' })).status, 200);
+  // Owner-Konto ist geschützt
+  const oid = ow.data.profile.id;
+  assert.equal((await call('/api/owner/ban', { id: oid, on: true }, ot)).status, 400);
+  assert.equal((await call('/api/owner/delete', { id: oid, confirm: 'RRacer25' }, ot)).status, 400);
+  assert.equal((await call('/api/delete', { password: 'owner12345' }, ot)).status, 403);
+  // Löschen mit Bestätigung
+  assert.equal((await call('/api/owner/delete', { id: pid, confirm: 'falsch' }, ot)).status, 400);
+  assert.equal((await call('/api/owner/delete', { id: pid, confirm: 'Spieler X' }, ot)).status, 200);
+  const log = await call('/api/owner/audit', undefined, ot);
+  assert.deepEqual(log.data.slice(0, 3).map((r) => r.action), ['account.delete', 'password.reset', 'unban']);
+});
+
+test('Owner-Münzen haben beim Zusammenführen Vorrang', () => {
+  const server = { coins: 10, _ownerAt: 500 };
+  const local = { coins: 300 };
+  assert.equal(mergeSaves(server, local).coins, 10);
+  assert.equal(mergeSaves({ coins: 10 }, { coins: 300 }).coins, 300, 'ohne Owner-Änderung gilt der höhere Wert');
 });
 
 test('Spielstände zusammenführen verliert nichts', () => {

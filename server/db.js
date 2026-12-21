@@ -6,6 +6,8 @@ CREATE TABLE IF NOT EXISTS accounts (
   nick TEXT NOT NULL,
   nick_norm TEXT NOT NULL UNIQUE,  -- genauer Name (eindeutig, Groß-/Kleinschreibung zählt)
   nick_key TEXT,                   -- Name klein geschrieben (nur zum bequemen Anmelden)
+  banned INTEGER NOT NULL DEFAULT 0,
+  ban_reason TEXT,
   pass_hash TEXT NOT NULL,
   created_at INTEGER NOT NULL,
   last_login INTEGER
@@ -36,7 +38,15 @@ CREATE TABLE IF NOT EXISTS scores (
   created_at INTEGER NOT NULL,
   PRIMARY KEY (account_id, board)
 );
-CREATE INDEX IF NOT EXISTS idx_scores_board ON scores(board)
+CREATE INDEX IF NOT EXISTS idx_scores_board ON scores(board);
+CREATE TABLE IF NOT EXISTS audit (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  at INTEGER NOT NULL,
+  actor TEXT NOT NULL,
+  action TEXT NOT NULL,
+  target TEXT,
+  detail TEXT
+)
 `;
 
 import { cleanNick, normalizeNick } from './util.js';
@@ -48,6 +58,12 @@ function migrate() {
     driver.prepare('SELECT nick_key FROM accounts LIMIT 1').all();
   } catch {
     driver.exec('ALTER TABLE accounts ADD COLUMN nick_key TEXT');
+  }
+  try {
+    driver.prepare('SELECT banned, ban_reason FROM accounts LIMIT 1').all();
+  } catch {
+    driver.exec('ALTER TABLE accounts ADD COLUMN banned INTEGER NOT NULL DEFAULT 0');
+    driver.exec('ALTER TABLE accounts ADD COLUMN ban_reason TEXT');
   }
   driver.exec('DROP INDEX IF EXISTS idx_accounts_key');
   for (const r of driver.prepare('SELECT id, nick, nick_norm, nick_key FROM accounts').all()) {

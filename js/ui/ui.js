@@ -90,6 +90,7 @@ export class UI {
     if (id === 'account' && !account.current && !account.accounts.length && account.online) return this.openAuth('register');
     if (id === 'back') return this.show(this.backTarget || 'menu');
     if (id === 'authback') return this.show(this.authReturn || 'menu');
+    if (id === 'owner') return import('./owner.js').then((m) => m.openOwner(this));
     if (id === 'play') return this.game.startRun(this.game.modeId || 'race');
     this.show(id);
   }
@@ -141,6 +142,17 @@ export class UI {
       </div>`;
     $('#keysHint').style.display = this.game.touchEnabled() ? 'none' : '';
     this.renderChip();
+    // Owner-Knopf nur für das Owner-Konto
+    let ob = document.getElementById('ownerBtn');
+    if (account.isOwner && account.online && !ob) {
+      ob = document.createElement('button');
+      ob.id = 'ownerBtn';
+      ob.className = 'owner-btn';
+      ob.dataset.go = 'owner';
+      ob.innerHTML = '<b>Owner-Panel</b><small>nur für dich</small>';
+      document.querySelector('#menu .menu-nav').appendChild(ob);
+    }
+    if (ob && !(account.isOwner && account.online)) ob.remove();
     $('#menuWallet').innerHTML = `${coin(this.game.progress.coins)} &nbsp;·&nbsp; <span class="stars-inline">★</span> ${this.game.progress.totalStars()}`;
   }
 
