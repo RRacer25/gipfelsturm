@@ -316,11 +316,31 @@ export class UI {
       $('#authSubmit').innerHTML = `<b>${t === 'login' ? 'Anmelden' : 'Konto erstellen'}</b>`;
       $('#authPw').autocomplete = t === 'login' ? 'current-password' : 'new-password';
       $('#authPw').placeholder = t === 'login' ? '' : 'mindestens 8 Zeichen';
+      $('#authNameHint').textContent = '';
+      if (t === 'register') this.checkName?.();
       const guest = store_hasGuestProgress();
       $('#authTakeWrap').classList.toggle('hidden', t !== 'register' || !guest || !!account.current);
       $('#authErr').textContent = '';
     };
     this.setAuthTab = setTab;
+    // Beim Registrieren schon beim Tippen zeigen, ob der Name frei ist
+    let nameTimer = 0, nameTicket = 0;
+    this.checkName = () => {
+      clearTimeout(nameTimer);
+      const el = $('#authNameHint');
+      const nick = $('#authNick').value.trim();
+      if (tab !== 'register' || !account.online || !nick) { el.textContent = ''; el.className = 'name-hint'; return; }
+      nameTimer = setTimeout(async () => {
+        const my = ++nameTicket;
+        try {
+          const r = await account.nameStatus(nick);
+          if (my !== nameTicket || tab !== 'register') return;
+          el.textContent = r.free ? `✓ ${r.message}` : `✗ ${r.message}`;
+          el.className = `name-hint ${r.free ? 'ok' : 'bad'}`;
+        } catch { el.textContent = ''; }
+      }, 350);
+    };
+    $('#authNick').addEventListener('input', () => this.checkName());
     $('#authTabs').addEventListener('click', (e) => {
       const b = e.target.closest('button');
       if (b) { this.game.audio.click(); setTab(b.dataset.tab); }

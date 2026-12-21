@@ -113,6 +113,7 @@ const routes = [];
 const route = (method, path, fn, needAuth = true) => routes.push({ method, path, fn, needAuth });
 
 route('GET', '/api/health', () => ({ ok: true, game: 'gipfelsturm' }), false);
+route('GET', '/api/name', ({ url }) => auth.nameStatus(url.searchParams.get('nick')), false);
 route('POST', '/api/register', ({ b, ip, device }) => {
   const r = auth.register(b.nick, b.password, ip, device);
   // Gast-Fortschritt kann direkt mitgenommen werden

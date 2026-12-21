@@ -300,6 +300,11 @@ class AccountManager {
     this.forget(this.current.id);
   }
 
+  // Ist ein Name noch frei? (für die Anzeige beim Registrieren)
+  async nameStatus(nick) {
+    return this.api(`/api/name?nick=${encodeURIComponent(nick)}`, undefined, { timeout: 5000 });
+  }
+
   // ---- Online-Bestenliste ----
   async submitScore(entry) {
     if (!this.online || !this.current?.token) return null;

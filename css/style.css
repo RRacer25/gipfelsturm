@@ -349,3 +349,7 @@ kbd { display: inline-block; min-width: 24px; padding: 2px 6px; margin-right: 4p
   .acct-chip { top: calc(10px + var(--safe-t)); font-size: 16px; }
   .acct-chip .av { width: 28px; height: 28px; font-size: 15px; }
 }
+.name-hint { min-height: 0; margin: -4px 0 0; font-size: 13px; color: var(--mute); }
+.name-hint:empty { display: none; }
+.name-hint.ok { color: #7be0a0; }
+.name-hint.bad { color: #ff8f7a; }

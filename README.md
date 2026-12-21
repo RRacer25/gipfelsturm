@@ -23,6 +23,7 @@ Dann `http://localhost:8080` öffnen. (Wegen der ES-Module muss die Seite über 
 Wie bei Apfeljagd: Anmelden und Registrieren mit Name und Passwort, Konto wechseln, Abmelden, auf allen Geräten abmelden, Passwort ändern, Konto löschen.
 
 - Jedes Konto hat einen eigenen Spielstand (Münzen, Sterne, Medaillen, Ausrüstung, Bestzeiten). Er wird automatisch auf dem Server gespeichert. Auf PC und iPad ist er damit gleich.
+- Jeder Name kann nur einmal vergeben werden. Auch sehr ähnliche Namen gelten als gleich (Groß-/Kleinschreibung, Umlaute, Leerzeichen, _ - . sowie 0/O und 1/I/l). Beim Registrieren zeigt das Spiel sofort an, ob der Name frei ist.
 - Mehrere Konten bleiben auf dem Gerät gespeichert, damit man schnell wechseln kann (Menü oben rechts).
 - Online-Bestenliste pro Strecke und Modus: die beste Fahrt jedes Kontos.
 - Wer ohne Konto spielt, ist Gast. Der Gast-Fortschritt kann beim Registrieren mitgenommen werden.

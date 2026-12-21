@@ -5,6 +5,7 @@ CREATE TABLE IF NOT EXISTS accounts (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   nick TEXT NOT NULL,
   nick_norm TEXT NOT NULL UNIQUE,
+  nick_key TEXT,
   pass_hash TEXT NOT NULL,
   created_at INTEGER NOT NULL,
   last_login INTEGER
@@ -38,6 +39,26 @@ CREATE TABLE IF NOT EXISTS scores (
 CREATE INDEX IF NOT EXISTS idx_scores_board ON scores(board)
 `;
 
+import { nameKey } from './util.js';
+
+// Ältere Datenbanken bekommen die Spalte nick_key nachträglich (Eindeutigkeit ähnlicher Namen)
+function migrate() {
+  try {
+    driver.prepare('SELECT nick_key FROM accounts LIMIT 1').all();
+  } catch {
+    driver.exec('ALTER TABLE accounts ADD COLUMN nick_key TEXT');
+  }
+  const seen = new Set(driver.prepare('SELECT nick_key FROM accounts WHERE nick_key IS NOT NULL').all().map((r) => r.nick_key));
+  for (const r of driver.prepare('SELECT id, nick FROM accounts WHERE nick_key IS NULL ORDER BY id').all()) {
+    let k = nameKey(r.nick);
+    // schon vorhandene, sehr ähnliche Namen behalten ihr Konto (bekommen einen eigenen Schlüssel)
+    if (seen.has(k)) k = `${k}#${r.id}`;
+    seen.add(k);
+    driver.prepare('UPDATE accounts SET nick_key = ? WHERE id = ?').run(k, r.id);
+  }
+  driver.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_accounts_key ON accounts(nick_key)');
+}
+
 let driver = null;
 // driver: { prepare(sql) -> {get, all, run}, exec(sql), transaction(fn) | null, close() }
 export function useDriver(d, { schema = true } = {}) {
@@ -45,7 +66,10 @@ export function useDriver(d, { schema = true } = {}) {
   driver = d;
   stmtCache.clear();
   depth = 0;
-  if (schema) driver.exec(SCHEMA);
+  if (schema) {
+    driver.exec(SCHEMA);
+    migrate();
+  }
   return driver;
 }
 

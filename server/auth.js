@@ -2,7 +2,7 @@
 import { scryptSync, randomBytes, timingSafeEqual } from 'node:crypto';
 import { q, tx } from './db.js';
 import { config } from './config.js';
-import { normalizeNick, cleanNick, validNick, token, sha256, now, bad, HttpError } from './util.js';
+import { normalizeNick, nameKey, cleanNick, validNick, token, sha256, now, bad, HttpError } from './util.js';
 
 const SCRYPT = { N: 16384, r: 8, p: 1, keylen: 64 };
 
@@ -36,29 +36,42 @@ function checkPassword(pw) {
   if (typeof pw !== 'string' || pw.length < 8 || pw.length > 200) throw bad('Passwort: mindestens 8 Zeichen.');
 }
 
+const NICK_RULE = 'Name: 3–16 Zeichen, Buchstaben, Zahlen, Leerzeichen, _ - .';
+
+// Ist der Name gültig und noch frei?
+export function nameStatus(nick) {
+  if (!validNick(nick)) return { valid: false, free: false, message: NICK_RULE };
+  const taken = q('SELECT nick FROM accounts WHERE nick_key = ? OR nick_norm = ?').get(nameKey(nick), normalizeNick(nick));
+  if (taken) return { valid: true, free: false, message: normalizeNick(taken.nick) === normalizeNick(nick) ? 'Dieser Name ist schon vergeben.' : `Zu ähnlich wie „${taken.nick}“ – der Name ist schon vergeben.` };
+  return { valid: true, free: true, message: 'Der Name ist noch frei.' };
+}
+
 export function register(nick, password, ip = '?', device = '') {
-  if (!validNick(nick)) throw bad('Name: 3–16 Zeichen, Buchstaben, Zahlen, Leerzeichen, _ - .');
+  if (!validNick(nick)) throw bad(NICK_RULE);
   checkPassword(password);
   if (count(`ip:${ip}:reg`) >= config.regPerIp) throw new HttpError(429, 'Zu viele neue Konten. Bitte später erneut versuchen.');
   hit(`ip:${ip}:reg`);
   const norm = normalizeNick(nick);
+  const key = nameKey(nick);
   const hash = hashPassword(password);
   return tx(() => {
-    if (q('SELECT 1 AS x FROM accounts WHERE nick_norm = ?').get(norm)) throw new HttpError(409, 'Dieser Name ist schon vergeben.');
+    const st = nameStatus(nick);
+    if (!st.free) throw new HttpError(409, st.message);
     const t = now();
-    const r = q('INSERT INTO accounts (nick, nick_norm, pass_hash, created_at, last_login) VALUES (?, ?, ?, ?, ?)')
-      .run(cleanNick(nick), norm, hash, t, t);
+    const r = q('INSERT INTO accounts (nick, nick_norm, nick_key, pass_hash, created_at, last_login) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(cleanNick(nick), norm, key, hash, t, t);
     const id = Number(r.lastInsertRowid);
     return { id, session: createSession(id, device) };
   });
 }
 
 export function login(nick, password, ip = '?', device = '') {
-  const norm = normalizeNick(nick);
+  const norm = nameKey(nick);
   if (count(`nick:${norm}`) >= MAX_PER_NICK || count(`ip:${ip}`) >= MAX_PER_IP) {
     throw new HttpError(429, 'Zu viele Anmeldeversuche. Bitte in 15 Minuten erneut versuchen.');
   }
-  const acc = q('SELECT id, pass_hash FROM accounts WHERE nick_norm = ?').get(norm);
+  const acc = q('SELECT id, pass_hash FROM accounts WHERE nick_norm = ?').get(normalizeNick(nick))
+    || q('SELECT id, pass_hash FROM accounts WHERE nick_key = ?').get(norm);
   if (!acc || !verifyPassword(String(password ?? ''), acc.pass_hash)) {
     hit(`nick:${norm}`); hit(`ip:${ip}`);
     throw new HttpError(401, 'Name oder Passwort falsch.');
