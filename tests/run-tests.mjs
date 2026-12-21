@@ -45,14 +45,58 @@ function simulate(seconds, fn) {
   }
 }
 
-// Autopilot: folgt einem Pfad mit Querversatz
-function pilot(pathId, lateral = 0) {
+// Linienplanung: kürzester hindernisfreier Weg über ein Querraster (dynamische Programmierung)
+function planLine(p, r, line, pref, look) {
+  const step = 3, N = 24, dl = 0.5;
+  const hw = Math.floor((r.w / 2 - 1.6) / dl);
+  const M = 2 * hw + 1;
+  const obs = w.obstacles.filter((o) => o.path === p && o.s > r.s - 3 && o.s < r.s + step * N + 3);
+  const maxShift = Math.max(1, Math.round((step * 0.32) / dl)); // höchstens ~0.32 m quer pro Meter
+  let cost = new Float64Array(M), prev = [];
+  for (let j = 0; j < M; j++) cost[j] = Math.abs((j - hw) * dl - r.lateral) * 2;
+  for (let i = 1; i <= N; i++) {
+    const si = r.s + i * step;
+    const wi = p.at(si, {}).w / 2 - 1.6;
+    const next = new Float64Array(M).fill(Infinity), from = new Int16Array(M);
+    for (let j = 0; j < M; j++) {
+      const l = (j - hw) * dl;
+      let c = Math.abs(l - pref) * 0.02 + (Math.abs(l) > wi ? 50 : 0);
+      for (const o of obs) {
+        if (Math.abs(o.s - si) > 2.6) continue;
+        const need = (o.kind === 'tree' ? 0.6 : o.scale * 0.85) + 1.6;
+        const d = Math.abs(o.lateral - l);
+        if (d < need) c += 1000;
+      }
+      for (let k = Math.max(0, j - maxShift); k <= Math.min(M - 1, j + maxShift); k++) {
+        const v = cost[k] + c + Math.abs(k - j) * 0.05;
+        if (v < next[j]) { next[j] = v; from[j] = k; }
+      }
+    }
+    prev.push(from);
+    cost = next;
+  }
+  let j = 0;
+  for (let k = 1; k < M; k++) if (cost[k] < cost[j]) j = k;
+  const path = [j];
+  for (let i = N - 1; i >= 1; i--) { j = prev[i][j]; path.push(j); }
+  path.reverse(); // path[i] = Raster bei Station i+1
+  // Ziel: Linie am nächsten Hindernis voraus (sonst am Vorausschaupunkt)
+  const nextObs = obs.filter((o) => o.s > r.s + 1).reduce((m, o) => Math.min(m, o.s - r.s), Infinity);
+  const idx = Math.min(N - 1, Math.max(0, Math.round(Math.min(look, nextObs) / step) - 1));
+  return (path[idx] - hw) * dl;
+}
+
+// Autopilot: folgt einem Pfad mit Querversatz und weicht Hindernissen aus
+function pilot(pathId, lateral = 0, dodge = true) {
   const p = w.pathById[pathId];
+  let line = lateral;
   return () => {
     const r = p.nearest(sk.pos.x, sk.pos.z, 200, {});
     if (!r) return {};
-    const a = p.at(r.s + 8 + sk.speed * 0.6, {});
-    const want = Math.atan2(a.x + a.tz * lateral - sk.pos.x, a.z - a.tx * lateral - sk.pos.z);
+    const look = 8 + sk.speed * 0.6;
+    if (dodge) line = planLine(p, r, line, lateral, look);
+    const a = p.at(r.s + look, {});
+    const want = Math.atan2(a.x + a.tz * line - sk.pos.x, a.z - a.tx * line - sk.pos.z);
     const err = Math.atan2(Math.sin(want - sk.heading), Math.cos(want - sk.heading));
     return { steer: Math.max(-1, Math.min(1, -err * 3)) };
   };
@@ -71,6 +115,14 @@ await test('Abzweige schließen an die Hauptpiste an', () => {
     assert.ok(Math.abs(p.y[p.count - 1] - main.at(p.toS, {}).y) < 1.5, `${p.id} Ende`);
   }
 });
+await test('Hindernisse auf der Strecke verteilt, Sprünge und Tore frei', () => {
+  const onMain = w.obstacles.filter((o) => o.path === w.pathById.main);
+  assert.ok(onMain.length > 80, `nur ${onMain.length} Hindernisse`);
+  for (const o of w.obstacles) {
+    for (const r of w.ramps) if (r.path === o.path.id) assert.ok(o.s < r.s - 40 || o.s > r.s + r.length + 30, `Hindernis an Rampe bei s=${o.s.toFixed(0)}`);
+    for (const c of w.checkpoints) if (c.path === o.path) assert.ok(Math.abs(o.s - c.s) > 10, 'Hindernis im Tor');
+  }
+});
 await test('Checkpoints sind nach Fortschritt sortiert und liegen vor dem Ziel', () => {
   for (let i = 1; i < w.checkpoints.length; i++) assert.ok(w.checkpoints[i].progress >= w.checkpoints[i - 1].progress);
   assert.ok(w.checkpoints.at(-1).progress < w.finish.progress);
@@ -84,7 +136,10 @@ await test('Rampen erhöhen die Oberfläche', () => {
 
 console.log('\nFahrphysik');
 await test('Hangabtrieb beschleunigt den Fahrer', () => {
-  place('main', 300, 0, 0);
+  // freie Stelle ohne Hindernisse direkt voraus suchen
+  let s0 = 300;
+  while (w.obstacles.some((o) => o.path === w.pathById.main && o.s > s0 - 3 && o.s < s0 + 35 && Math.abs(o.lateral) < 4)) s0 += 5;
+  place('main', s0, 0, 0);
   simulate(3, pilot('main'));
   assert.ok(sk.speed > 6, `nur ${sk.speed.toFixed(1)} m/s`);
 });
@@ -115,6 +170,7 @@ for (const [route, label] of [[[], 'Hauptpiste'], [['wald'], 'Waldtrail'], [['um
   await test(`komplette Abfahrt über ${label} ohne Sturz`, () => {
     place('main', w.start.s, 0, 0);
     let t = 0, progress = 0;
+    const pilots = {};
     while (t < 400 && progress < w.finish.progress) {
       let pathId = 'main';
       const loc = w.locate(sk.pos.x, sk.pos.z);
@@ -122,7 +178,8 @@ for (const [route, label] of [[[], 'Hauptpiste'], [['wald'], 'Waldtrail'], [['um
         const p = w.pathById[b];
         if (loc && loc.progress > p.fromS - 25 && loc.progress < p.toS - 2) pathId = b;
       }
-      const ap = pilot(pathId);
+      pilots[pathId] ||= pilot(pathId);
+      const ap = pilots[pathId];
       simulate(0.25, () => ({ ...ap(), throttle: 1 }));
       t += 0.25;
       assert.notEqual(sk.state, 'crash', `Sturz bei Fortschritt ${progress.toFixed(0)}: ${events.find((e) => e.type === 'crash')?.reason}`);

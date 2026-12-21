@@ -146,13 +146,7 @@ class Game {
   }
 
   reAddObstacles() {
-    const w = this.world;
-    for (const o of w.track.obstacles || []) {
-      const p = w.pathById[o.path];
-      const a = p.at(w.findS(p, o.near), {});
-      const x = a.x + a.tz * o.lateral, z = a.z - a.tx * o.lateral;
-      w.colliders.add({ x, z, r: o.r * 0.85, h: o.r * 1.4, type: 'rock', big: true, scale: o.r });
-    }
+    this.world.addObstacleColliders();
   }
 
   applyCamDistance() {

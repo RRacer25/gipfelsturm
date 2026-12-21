@@ -240,6 +240,7 @@ export class Scenery {
     const mat = new THREE.MeshLambertMaterial({ vertexColors: true });
     const buckets = new Map();
     let count = 0;
+    const cands = [];
     const forestPaths = new Set(w.paths.filter((p) => p.def.forest).map((p) => p));
     for (let z = w.minZ + 4; z < w.maxZ - 4; z += spacing) {
       for (let x = w.minX + 4; x < w.maxX - 4; x += spacing) {
@@ -258,22 +259,35 @@ export class Scenery {
         if (e < 30) {
           const loc = w.locate(px, pz);
           if (loc && forestPaths.has(loc.path)) dens = Math.max(dens, 0.95 - e * 0.02);
-          else if (e < 6) dens *= 0.4;
+          else if (e < 4) dens *= 0.55;
+          else if (e < 18) dens = Math.max(dens, 0.55 * (1 - smoothstep(treeLine - 80, treeLine + 40, h)) * (1 - smoothstep(0.35, 0.62, slope)));
         }
         if (rnd() > dens) continue;
-        if (count >= q.maxTrees) break;
-        const variant = rnd() < 0.55 ? 0 : 1;
-        const s = 0.7 + rnd() * 0.75;
-        const tx = Math.floor(px / TILE), tz = Math.floor(pz / TILE);
-        const key = tx * 1000 + tz;
-        let b = buckets.get(key);
-        if (!b) buckets.set(key, (b = { tx, tz, list: [[], []] }));
-        b.list[variant].push([px, h - 0.3, pz, s, rnd() * Math.PI * 2]);
-        count++;
-        if (e < 60) {
-          w.colliders.add({ x: px, z: pz, r: 0.35 + 0.25 * s, h: 8 * s, type: 'tree' });
-        }
+        cands.push([px, h, pz, e, rnd() < 0.55 ? 0 : 1, 0.7 + rnd() * 0.75, rnd() * Math.PI * 2, rnd()]);
       }
+    }
+    // Obergrenze gleichmäßig einhalten: Bäume nahe der Piste bleiben immer, der Rest wird ausgedünnt
+    const near = cands.filter((c) => c[3] < 60).length;
+    const keepFar = cands.length > q.maxTrees ? Math.max(0, q.maxTrees - near) / Math.max(1, cands.length - near) : 1;
+    for (const [px, h, pz, e, variant, s, rot, pick] of cands) {
+      if (e >= 60 && pick > keepFar) continue;
+      const tx = Math.floor(px / TILE), tz = Math.floor(pz / TILE);
+      const key = tx * 1000 + tz;
+      let b = buckets.get(key);
+      if (!b) buckets.set(key, (b = { tx, tz, list: [[], []] }));
+      b.list[variant].push([px, h - 0.3, pz, s, rot]);
+      count++;
+      if (e < 60) w.colliders.add({ x: px, z: pz, r: 0.35 + 0.25 * s, h: 8 * s, type: 'tree' });
+    }
+    // Einzelne Bäume mitten auf der Piste (Hindernisse aus der Welt)
+    for (const o of w.obstacles || []) {
+      if (o.kind !== 'tree') continue;
+      const tx = Math.floor(o.x / TILE), tz = Math.floor(o.z / TILE);
+      const key = tx * 1000 + tz;
+      let b = buckets.get(key);
+      if (!b) buckets.set(key, (b = { tx, tz, list: [[], []] }));
+      b.list[rnd() < 0.6 ? 0 : 1].push([o.x, w.gridHeight(o.x, o.z) - 0.3, o.z, o.scale, rnd() * Math.PI * 2]);
+      count++;
     }
     this.treeCount = count;
     const m4 = new THREE.Matrix4(), qt = new THREE.Quaternion(), sc = new THREE.Vector3(), ps = new THREE.Vector3();
@@ -347,7 +361,8 @@ export class Scenery {
     const rnd = mulberry32(w.track.seed + 303);
     const geos = [this.makeRockGeometry(11), this.makeRockGeometry(23), this.makeRockGeometry(37)];
     const mat = new THREE.MeshLambertMaterial({ vertexColors: true });
-    const lists = [[], [], []];
+    const darkMat = new THREE.MeshLambertMaterial({ vertexColors: true, color: 0x6f6862 });
+    const lists = [[], [], [], []]; // [3] = Felsen auf der Piste (dunkler, gut sichtbar)
     const want = this.quality.maxRocks;
     let tries = 0;
     while (lists[0].length + lists[1].length + lists[2].length < want && tries < want * 20) {
@@ -368,14 +383,14 @@ export class Scenery {
     // große Felsen im Streckenbereich (aus der Streckendefinition)
     for (const c of w.colliders.list) {
       if (c.type === 'rock' && c.big) {
-        lists[0].push({ x: c.x, z: c.z, y: w.gridHeight(c.x, c.z) - c.scale * 0.3, s: c.scale, r: c.x });
+        lists[3].push({ x: c.x, z: c.z, y: w.gridHeight(c.x, c.z) - c.scale * 0.3, s: c.scale, r: c.x });
       }
     }
     const m4 = new THREE.Matrix4(), qt = new THREE.Quaternion(), sc = new THREE.Vector3(), ps = new THREE.Vector3();
     const eul = new THREE.Euler();
     lists.forEach((list, v) => {
       if (!list.length) return;
-      const im = new THREE.InstancedMesh(geos[v], mat, list.length);
+      const im = new THREE.InstancedMesh(geos[v % 3], v === 3 ? darkMat : mat, list.length);
       list.forEach((o, i) => {
         eul.set((o.r * 3) % 0.4, o.r, (o.r * 7) % 0.4);
         qt.setFromEuler(eul);

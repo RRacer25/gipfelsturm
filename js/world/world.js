@@ -61,6 +61,7 @@ export class World {
     // 5) Rampen, Hindernisse, Tore
     this.setupRamps();
     this.setupGates();
+    this.setupHazards();
     onProgress(0.88, 'Schanzen werden gebaut');
     await yieldFrame();
   }
@@ -359,12 +360,95 @@ export class World {
       ramp.bound = Math.hypot(r.length / 2, r.width / 2) + 0.5;
       this.ramps.push(ramp);
     }
-    // Hindernisse im Streckenbereich
+    // Hindernisse im Streckenbereich (von Hand gesetzt)
+    this.obstacles = [];
     for (const o of this.track.obstacles || []) {
       const p = this.pathById[o.path];
       const a = p.at(this.findS(p, o.near), {});
       const x = a.x + a.tz * o.lateral, z = a.z - a.tx * o.lateral;
-      this.colliders.add({ x, z, r: o.r * 0.85, h: o.r * 1.4, type: 'rock', big: true, scale: o.r });
+      this.obstacles.push({ x, z, kind: 'rock', scale: o.r, path: p, s: this.findS(p, o.near), lateral: o.lateral });
+    }
+  }
+
+  // Verstreute Hindernisse (Felsen, einzelne Bäume) auf den Pisten.
+  // Sprungbereiche, Tore, Start und Ziel bleiben frei; es bleibt immer eine Lücke zum Durchfahren.
+  setupHazards() {
+    const cfg = this.track.hazards;
+    if (cfg) {
+      const rnd = mulberry32(this.track.seed + 909);
+      for (const p of this.paths) {
+        const pc = cfg.paths?.[p.id];
+        if (!pc) continue;
+        const free = [];
+        const block = (a, b) => free.push([a, b]);
+        if (!p.parent) {
+          block(-1e9, this.start.s + 70);
+          block(this.finish.s - 45, 1e9);
+        } else {
+          block(-1e9, 25);
+          block(p.length - 25, 1e9);
+        }
+        for (const r of this.ramps) if (r.path === p.id) block(r.s - 45, r.s + r.length + 40);
+        for (const m of p.def.profile || []) {
+          if (m.type !== 'step') continue;
+          const s0 = this.findS(p, m.near) + (m.offset || 0);
+          block(s0 - 5, s0 + m.length + 25);
+        }
+        for (const c of this.checkpoints) if (c.path === p) block(c.s - 16, c.s + 12);
+        for (const z of pc.clear || []) {
+          const s0 = this.findS(p, z.near);
+          block(s0 - (z.before ?? 30), s0 + (z.after ?? 30));
+        }
+        // Anschlussstellen der Abzweige auf der Hauptpiste
+        for (const b of this.paths) {
+          if (b.parent !== p) continue;
+          block(b.fromS - 20, b.fromS + 25);
+          block(b.toS - 25, b.toS + 20);
+        }
+        const isFree = (s) => !free.some(([a, b]) => s > a && s < b);
+        const [gMin, gMax] = pc.gap || [16, 30];
+        for (let s = 0; s < p.length; s += lerp(gMin, gMax, rnd())) {
+          if (!isFree(s)) continue;
+          const a = p.at(s, {});
+          const half = a.w / 2 - 1.2;
+          if (half < 3) continue;
+          const minGap = pc.minGap ?? 6;
+          // 1–3 Hindernisse pro Reihe, mit mindestens einer freien Gasse
+          const n = rnd() < (pc.pair ?? 0.3) ? (rnd() < (pc.triple ?? 0.25) ? 3 : 2) : 1;
+          const lats = [];
+          for (let t = 0; t < 12 && lats.length < n; t++) {
+            const l = (rnd() * 2 - 1) * half;
+            if (lats.every((o) => Math.abs(o - l) > 3.2)) lats.push(l);
+          }
+          lats.sort((x, y) => x - y);
+          const edges = [-a.w / 2, ...lats, a.w / 2];
+          let widest = 0;
+          for (let i = 1; i < edges.length; i++) widest = Math.max(widest, edges[i] - edges[i - 1] - 2.4);
+          if (widest < minGap) lats.pop();
+          for (const lat of lats) {
+            const ds = (rnd() - 0.5) * 4;
+            const b = p.at(s + ds, {});
+            const tree = rnd() < (pc.trees ?? 0.4);
+            this.obstacles.push({
+              x: b.x + b.tz * lat, z: b.z - b.tx * lat,
+              kind: tree ? 'tree' : 'rock',
+              scale: tree ? 0.75 + rnd() * 0.55 : 0.8 + rnd() * 0.8,
+              path: p, s: s + ds, lateral: lat,
+            });
+          }
+        }
+      }
+    }
+    this.addObstacleColliders();
+  }
+
+  addObstacleColliders() {
+    for (const o of this.obstacles) {
+      if (o.kind === 'tree') {
+        this.colliders.add({ x: o.x, z: o.z, r: 0.35 + 0.25 * o.scale, h: 8 * o.scale, type: 'tree', pisteTree: true, scale: o.scale });
+      } else {
+        this.colliders.add({ x: o.x, z: o.z, r: o.scale * 0.85, h: o.scale * 1.4, type: 'rock', big: true, scale: o.scale });
+      }
     }
   }
 
