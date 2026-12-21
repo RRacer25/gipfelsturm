@@ -31,11 +31,17 @@ export const store = {
   },
 };
 
+function cmpFor(by) {
+  if (by === 'score') return (a, b) => b.score - a.score;
+  if (by === 'dist') return (a, b) => (b.escaped ? 1 : 0) - (a.escaped ? 1 : 0) || b.dist - a.dist || a.time - b.time;
+  return (a, b) => a.time - b.time;
+}
+
 export class LocalLeaderboard {
-  list(trackId, by = 'time') {
-    const all = store.get('board', {})[trackId] || [];
-    const sorted = [...all].sort((a, b) => (by === 'time' ? a.time - b.time : b.score - a.score));
-    return sorted.slice(0, 10);
+  // by: 'time' (aufsteigend), 'score' oder 'dist' (absteigend; bei Lawine zählt Entkommen zuerst)
+  list(key, by = 'time') {
+    const all = store.get('board', {})[key] || [];
+    return [...all].sort(cmpFor(by)).slice(0, 10);
   }
 
   best(trackId) {
@@ -43,15 +49,13 @@ export class LocalLeaderboard {
     return l[0] || null;
   }
 
-  // gibt den Rang (1-basiert) in der Zeitwertung zurück
-  add(trackId, entry) {
+  // gibt den Rang (1-basiert) zurück
+  add(key, entry, by = 'time') {
     const board = store.get('board', {});
-    const arr = board[trackId] || [];
     const item = { ...entry, date: Date.now() };
-    arr.push(item);
-    arr.sort((a, b) => a.time - b.time);
+    const arr = [...(board[key] || []), item].sort(cmpFor(by));
     const rank = arr.indexOf(item) + 1;
-    board[trackId] = arr.slice(0, 50);
+    board[key] = arr.slice(0, 50);
     store.set('board', board);
     return rank;
   }

@@ -30,6 +30,9 @@ export const PHYS = {
   jumpMax: 6.2,
   flipRate: 6.3,
   spinRate: 8.2,
+  boostAccel: 7.5,
+  boostMaxSpeed: 44,
+  grindFriction: 0.05,
 };
 
 export class Skier {
@@ -67,6 +70,8 @@ export class Skier {
     this.grounded = true;
     this.air = { pitch: 0, spin: 0, pitchVel: 0, spinVel: 0, up: new THREE.Vector3(0, 1, 0) };
     this.charge = 0;
+    this.grind = null;
+    this.boosting = false;
     this.vis.yawOff = 0;
     this.vis.pitchOff = 0;
     this.invulnerable = 1.2;
@@ -112,8 +117,10 @@ export class Skier {
       return;
     }
     if (this.invulnerable > 0) this.invulnerable -= dt;
-    if (this.grounded) this.stepGround(dt, input);
+    if (this.grind) this.stepGrind(dt, input);
+    else if (this.grounded) this.stepGround(dt, input);
     else this.stepAir(dt, input);
+    if (!this.grind && this.state === 'ride') this.checkRails(input);
     this.checkCollisions();
     this.checkBounds();
   }
@@ -141,6 +148,8 @@ export class Skier {
     // Anschieben bei niedrigem Tempo
     this.pushing = input.throttle > 0 && speed < 10;
     if (this.pushing) a.addScaledVector(f, 3.4 * input.throttle * (1 - speed / 10));
+    // Boost
+    if (this.boosting && input.brake === 0) a.addScaledVector(f, PHYS.boostAccel);
     // Bremsen
     if (input.brake > 0 && speed > 0.2) {
       const decel = (3.6 + 0.12 * speed) * input.brake;
@@ -176,7 +185,8 @@ export class Skier {
     if (v.lengthSq() > 1e-6) v.setLength(newT);
     v.addScaledVector(n, vn);
     this.skid = Math.abs(vl) + (input.brake > 0 ? sp * 0.6 * input.brake : 0);
-    if (v.length() > PHYS.maxSpeed) v.setLength(PHYS.maxSpeed);
+    const vmax = this.boosting ? PHYS.boostMaxSpeed : PHYS.maxSpeed;
+    if (v.length() > vmax) v.setLength(Math.max(vmax, v.length() - 6 * dt));
 
     // Sprung: Taste halten lädt auf, loslassen springt
     if (input.jumpHeld) this.charge = Math.min(1, this.charge + dt / 0.45);
@@ -326,12 +336,86 @@ export class Skier {
     this.hooks.onLand?.({ quality, impact, result, airTime: air.time, small });
   }
 
+  // ---------- Rails ----------
+  checkRails(input) {
+    const w = this.world;
+    if (!w.rails.length) return;
+    const p = this.pos, v = this.vel;
+    const hsp = Math.hypot(v.x, v.z);
+    if (hsp < 3) return;
+    for (const r of w.rails) {
+      const ex = p.x - r.cx, ez = p.z - r.cz;
+      if (ex * ex + ez * ez > (r.len / 2 + 3) ** 2) continue;
+      const dx = p.x - r.x0, dz = p.z - r.z0;
+      const along = dx * r.dx + dz * r.dz;
+      const t = along / r.len;
+      if (t < -0.02 || t > 0.97) continue;
+      const lat = Math.abs(dx * r.dz - dz * r.dx);
+      const cos = (v.x * r.dx + v.z * r.dz) / hsp;
+      if (Math.abs(cos) < 0.8) continue;
+      const ry = r.y0 + (r.y1 - r.y0) * clamp(t, 0, 1);
+      const dy = p.y - ry;
+      let mount = false;
+      // aus der Luft auf das Rail
+      if (!this.grounded && lat < 0.75 && dy > -0.35 && dy < 1.0 && v.y < 1.5) mount = true;
+      // vom Boden am Einstieg (Box mit Rampe)
+      if (this.grounded && t < 0.1 && cos > 0 && lat < 0.6) mount = true;
+      if (!mount) continue;
+      const dir = cos >= 0 ? 1 : -1;
+      const len3 = Math.hypot(r.len, r.y1 - r.y0);
+      this.grind = { rail: r, t: clamp(t, 0, 1), dir, speed: Math.max(4, Math.abs(cos) * hsp), time: 0, len3 };
+      if (!this.grounded) this.tricks.inAir = false; // Luftphase endet ohne Landungswertung
+      this.grounded = true;
+      this.heading = Math.atan2(r.dx * dir, r.dz * dir);
+      this.air.spin = 0; this.air.pitch = 0; this.air.pitchVel = 0; this.air.spinVel = 0;
+      this.vis.crouchVel += 1.2;
+      this.hooks.onGrindStart?.(r);
+      return;
+    }
+  }
+
+  stepGrind(dt, input) {
+    const g = this.grind;
+    const r = g.rail;
+    const slope = ((r.y1 - r.y0) / g.len3) * g.dir; // Steigung in Fahrtrichtung
+    g.speed += (-G * slope - PHYS.grindFriction * G) * dt;
+    if (this.boosting) g.speed += PHYS.boostAccel * 0.5 * dt;
+    g.speed = Math.max(2, g.speed);
+    g.t += (g.speed * dt * g.dir) / g.len3;
+    g.time += dt;
+    // leichtes Balancieren: Lenken erzeugt Wackeln, kein Sturz
+    this.vis.roll = damp(this.vis.roll, input.steer * 0.25 + Math.sin(this.time * 9) * 0.05, 8, dt);
+    const tc = clamp(g.t, 0, 1);
+    this.pos.set(r.x0 + (r.x1 - r.x0) * tc, r.y0 + (r.y1 - r.y0) * tc, r.z0 + (r.z1 - r.z0) * tc);
+    const tx = r.dx * g.dir, tz = r.dz * g.dir;
+    const ty = ((r.y1 - r.y0) / r.len) * g.dir;
+    const k = 1 / Math.hypot(1, ty);
+    this.vel.set(tx * k, ty * k, tz * k).multiplyScalar(g.speed);
+    this.normal.set(0, 1, 0);
+    this.heading = Math.atan2(tx, tz);
+    this.skid = 0;
+    const jump = input.jumpReleased || input.jumpPressed;
+    if (g.t >= 1 || g.t <= 0 || jump) this.endGrind(jump);
+  }
+
+  endGrind(jumped) {
+    const g = this.grind;
+    this.grind = null;
+    this.vel.y += jumped ? 4.2 : 1.6;
+    this.pos.y += 0.05;
+    const res = this.tricks.grind(g.time, g.rail.len, this.time);
+    this.hooks.onGrindEnd?.(res, g);
+    this.takeoff(jumped);
+  }
+
   checkCollisions() {
     if (this.invulnerable > 0 || this.state !== 'ride') return;
     const w = this.world;
     const list = w.colliders.query(this.pos.x, this.pos.z, 4, this.colliderBuf);
-    const ground = this.grounded ? this.pos.y : w.gridHeight(this.pos.x, this.pos.z);
+    for (const d of w.dynamic) if (d.active !== false) list.push(d);
+    const ground = this.grounded && !this.grind ? this.pos.y : w.gridHeight(this.pos.x, this.pos.z);
     for (const c of list) {
+      if (c.type === 'rail' && (this.grind || this.pos.y - ground > c.h - 0.15)) continue;
       const dx = this.pos.x - c.x, dz = this.pos.z - c.z;
       const r = c.r + 0.32;
       const d2 = dx * dx + dz * dz;
@@ -353,7 +437,7 @@ export class Skier {
   }
 
   hitObstacle(c, speed) {
-    const names = { tree: 'Baum erwischt', rock: 'Gegen einen Felsen', post: 'Gegen einen Mast', ramp: 'Gegen die Schanze' };
+    const names = { tree: 'Baum erwischt', rock: 'Gegen einen Felsen', post: 'Gegen einen Mast', ramp: 'Gegen die Schanze', rail: 'Gegen das Rail', groomer: 'Pistenraupe gerammt', animal: 'Mit einem Reh zusammengestoßen' };
     this.hooks.onHit?.(c, speed);
     if (this.grounded === false) this.tricks.land('crash', this.time);
     this.doCrash(names[c.type] || 'Gestürzt', true);
@@ -366,6 +450,8 @@ export class Skier {
 
   doCrash(reason, hard = false) {
     if (this.state === 'crash') return;
+    this.grind = null;
+    this.boosting = false;
     this.state = 'crash';
     this.grounded = false;
     const c = this.crash;

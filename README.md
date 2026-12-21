@@ -20,10 +20,19 @@ Dann `http://localhost:8080` öffnen. (Wegen der ES-Module muss die Seite über 
 | Leertaste (halten, loslassen) | „Sprung“ (halten, loslassen) | Absprung, länger halten = höher |
 | ↑ / ↓ | Front / Back | Frontflip / Backflip |
 | ← / → | Links / Rechts | Drehung |
+| Shift (halten) | „Boost“ | Boost (füllt sich durch Tricks, knappe Ausweicher, Münzen) |
 | R | ↶ | Zum letzten Checkpoint |
 | Esc / P | ❚❚ | Pause |
 
 Punkte gibt es nur für gelandete Sprünge. Lässt du die Dreh-Taste los, rastet der Fahrer in die nächste saubere Lage ein. Wer zu weit dreht oder quer aufkommt, stürzt.
+
+## Spielmodi und Fortschritt
+
+- **Zeitrennen**: gegen die Uhr und den Geist deiner Bestzeit, mit Gold-, Silber- und Bronzemedaillen. Goldene Tore ziehen 2 s ab.
+- **Trick-Attacke**: 90 Sekunden lang so viele Punkte wie möglich. Goldene Tore geben 5 s extra.
+- **Lawinen-Flucht**: Eine Lawine rollt hinter dir her. Goldene Tore werfen sie zurück.
+- Pro Strecke gibt es 3 Herausforderungen (Sterne). Münzen und Sterne schalten Farben und Spezial-Ausrüstung frei (Menü „Charakter“).
+- Strecken: **Adlerkamm** (schwer) und **Snowpark Sonnhang** (Kicker, Rails zum Grinden, Abendlicht).
 
 ## Projektaufbau
 

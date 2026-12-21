@@ -24,6 +24,7 @@ export class Scenery {
     this.buildTrees();
     this.buildRocks();
     this.buildRamps();
+    this.buildRails();
     this.buildMarkers();
     this.buildGates();
     this.buildFences();
@@ -33,11 +34,13 @@ export class Scenery {
 
   // ---------- Himmel, Nebel, Licht ----------
   buildSky() {
-    const sunDir = new THREE.Vector3(-0.55, 0.42, 0.72).normalize();
+    const evening = this.world.track.timeOfDay === 'abend';
+    this.evening = evening;
+    const sunDir = evening ? new THREE.Vector3(-0.75, 0.16, 0.64).normalize() : new THREE.Vector3(-0.55, 0.42, 0.72).normalize();
     this.sunDir = sunDir;
     const uniforms = {
-      uZenith: { value: new THREE.Color('#2f6fd0') },
-      uHorizon: { value: new THREE.Color('#cfe2f4') },
+      uZenith: { value: new THREE.Color(evening ? '#3a4f9a' : '#2f6fd0') },
+      uHorizon: { value: new THREE.Color(evening ? '#ffc79a' : '#cfe2f4') },
       uSunDir: { value: sunDir },
       uTime: { value: 0 },
     };
@@ -77,16 +80,17 @@ export class Scenery {
     sky.renderOrder = -1;
     this.sky = sky;
     this.scene.add(sky);
-    this.scene.background = new THREE.Color('#cfe2f4');
+    this.scene.background = new THREE.Color(evening ? '#f3c4a2' : '#cfe2f4');
     const q = this.quality;
-    this.scene.fog = new THREE.Fog('#d3e3f2', q.viewDist * 0.25, q.viewDist * 1.02);
+    this.scene.fog = new THREE.Fog(evening ? '#e9c3ad' : '#d3e3f2', q.viewDist * 0.25, q.viewDist * 1.02);
   }
 
   buildLights() {
     const q = this.quality;
-    const hemi = new THREE.HemisphereLight('#cfe2ff', '#5d6f88', 0.95);
+    const ev = this.evening;
+    const hemi = new THREE.HemisphereLight(ev ? '#c9cff5' : '#cfe2ff', ev ? '#6a5a78' : '#5d6f88', ev ? 0.85 : 0.95);
     this.scene.add(hemi);
-    const sun = new THREE.DirectionalLight('#fff1dd', 3.1);
+    const sun = new THREE.DirectionalLight(ev ? '#ffb27a' : '#fff1dd', ev ? 3.0 : 3.1);
     sun.position.copy(this.sunDir).multiplyScalar(300);
     this.scene.add(sun);
     this.scene.add(sun.target);
@@ -405,6 +409,55 @@ export class Scenery {
     });
   }
 
+  // ---------- Rails und Boxen ----------
+  buildRails() {
+    const w = this.world;
+    const steel = new THREE.MeshLambertMaterial({ color: '#c9d2dc' });
+    const post = new THREE.MeshLambertMaterial({ color: '#2a3340' });
+    const boxTop = new THREE.MeshLambertMaterial({ color: '#ff4b2b' });
+    const boxSide = new THREE.MeshLambertMaterial({ color: '#1d2733' });
+    for (const r of w.rails) {
+      const grp = new THREE.Group();
+      const dy = r.y1 - r.y0;
+      const len3 = Math.hypot(r.len, dy);
+      const yaw = Math.atan2(r.dx, r.dz);
+      const pitch = -Math.atan2(dy, r.len);
+      const mid = new THREE.Vector3(r.cx, (r.y0 + r.y1) / 2, r.cz);
+      if (r.style === 'box') {
+        const box = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.12, len3), boxTop);
+        box.position.copy(mid).y -= 0.06;
+        box.rotation.set(pitch, yaw, 0, 'YXZ');
+        const side = new THREE.Mesh(new THREE.BoxGeometry(0.8, r.h, len3), boxSide);
+        side.position.copy(mid).y -= 0.12 + r.h / 2 - 0.06;
+        side.rotation.copy(box.rotation);
+        grp.add(box, side);
+      } else {
+        const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, len3, 10), steel);
+        bar.position.copy(mid);
+        bar.rotation.set(Math.PI / 2 + pitch, yaw, 0, 'YXZ');
+        grp.add(bar);
+        for (let d = 0.6; d < r.len; d += 3) {
+          const x = r.x0 + r.dx * d, z = r.z0 + r.dz * d;
+          const top = r.y0 + (dy * d) / r.len;
+          const g = w.surface(x, z);
+          const p = new THREE.Mesh(new THREE.BoxGeometry(0.12, top - g, 0.12), post);
+          p.position.set(x, (top + g) / 2, z);
+          grp.add(p);
+        }
+      }
+      // Einstiegsrampe
+      const wedgeLen = 1.6;
+      const sx = r.x0 - r.dx * wedgeLen, sz = r.z0 - r.dz * wedgeLen;
+      const g0 = w.surface(sx, sz);
+      const wedge = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.08, Math.hypot(wedgeLen, r.y0 - g0)), r.style === 'box' ? boxTop : boxSide);
+      wedge.position.set((sx + r.x0) / 2, (g0 + r.y0) / 2 - 0.04, (sz + r.z0) / 2);
+      wedge.rotation.set(-Math.atan2(r.y0 - g0, wedgeLen), yaw, 0, 'YXZ');
+      grp.add(wedge);
+      grp.traverse((o) => { if (o.isMesh) { o.castShadow = this.quality.shadows; o.receiveShadow = true; } });
+      this.group.add(grp);
+    }
+  }
+
   // ---------- Schanzen ----------
   buildRamps() {
     const w = this.world;
@@ -572,7 +625,7 @@ export class Scenery {
     w.colliders.add({ x: hx, z: hz, r: 3.4, h: 4, type: 'post' });
     // Zielbereich: Banden
     const f = w.finish;
-    const bandMat = new THREE.MeshLambertMaterial({ map: textTexture('ADLERKAMM  ·  ZIEL  ·  ADLERKAMM', '#ffffff', '#1d2733', 1024, 64) });
+    const bandMat = new THREE.MeshLambertMaterial({ map: textTexture(`${w.track.name.toUpperCase()}  ·  ZIEL  ·  ${w.track.name.toUpperCase()}`, '#ffffff', '#1d2733', 1024, 64) });
     const main = w.pathById.main;
     for (const sgn of [-1, 1]) {
       for (let s2 = f.s + 6; s2 < Math.min(main.length - 4, f.s + 90); s2 += 6) {

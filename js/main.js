@@ -13,7 +13,12 @@ import { Input, TouchControls } from './core/input.js';
 import { defaultSettings, resolveQuality, isTouchDevice } from './core/settings.js';
 import { store, LocalLeaderboard } from './core/storage.js';
 import { TRACKS, trackById } from './tracks/index.js';
-import { UI, fmtTime } from './ui/ui.js';
+import { UI, fmtTime, BOARD_KEY } from './ui/ui.js';
+import { Pickups } from './game/pickups.js';
+import { LiveTrack } from './game/live.js';
+import { Avalanche } from './game/avalanche.js';
+import { GhostRecorder, GhostPlayer } from './game/ghost.js';
+import { Progress, MODES, MEDAL_LABEL } from './game/progress.js';
 
 const QUALITY_LABEL = { perfect: 'Perfekt!', clean: 'Sauber', sketchy: 'Wackelig' };
 
@@ -32,6 +37,12 @@ class Game {
     this.clock = new THREE.Clock();
     this.fps = { frames: 0, t: 0, value: 0 };
     this.race = null;
+    this.progress = new Progress();
+    this.modeId = store.get('mode', 'race');
+    // bereits getragene Ausrüstung gilt als gekauft
+    for (const [k, c] of Object.entries(this.look)) this.progress.grant(k, c);
+    this.recorder = new GhostRecorder();
+    this.nearBuf = [];
   }
 
   async init() {
@@ -118,6 +129,10 @@ class Game {
     this.model.root.traverse((o) => { if (o.isMesh) o.castShadow = q.shadows; });
     scene.add(this.model.root);
     this.skier = new Skier(this.world, this.model, this.skierHooks());
+    this.pickups = new Pickups(this.world, scene);
+    this.live = new LiveTrack(this.world, scene);
+    this.avalanche = new Avalanche(this.world, scene);
+    this.ghost = new GhostPlayer(scene, this.look);
     this.spray = new SnowSpray(scene, Math.round(900 * q.particles));
     this.spray.density = q.particles;
     this.snowfall = q.snowfall ? new Snowfall(scene, q.snowfall) : null;
@@ -219,7 +234,7 @@ class Game {
   }
 
   snapshotRun() {
-    return { race: this.race, pos: this.skier.pos.clone(), vel: this.skier.vel.clone(), heading: this.skier.heading, score: this.skier.tricks.score };
+    return { race: this.race, pos: this.skier.pos.clone(), vel: this.skier.vel.clone(), heading: this.skier.heading, score: this.skier.tricks.score, ava: { s: this.avalanche.s, t: this.avalanche.t } };
   }
 
   restoreRun(s) {
@@ -227,30 +242,49 @@ class Game {
     this.skier.placeAt(s.pos.x, s.pos.z, s.heading, s.vel.length());
     this.skier.state = 'ride';
     this.skier.tricks.score = s.score;
+    this.avalanche.group.visible = s.race?.mode === 'avalanche';
+    Object.assign(this.avalanche, s.ava);
+    this.ghost.load(s.race?.mode === 'race' && this.settings.ghost ? this.progress.ghost(this.trackDef.id) : null);
     this.chase.snap(this.skier);
   }
 
   // ---------- Fahrt ----------
-  startRun() {
+  startRun(mode = this.modeId) {
+    this.modeId = MODES[mode] ? mode : 'race';
+    store.set('mode', this.modeId);
     this.audio.unlock();
     this.audio.setMusic(false);
     this.ui.show(null);
     this.ui.setHud(true, this.touchEnabled());
+    this.ui.setTouchHints(this.touchEnabled());
     this.ui.clearTrick();
     this.ui.hideToast();
+    this.ui.delta(null);
     this.spray.clear();
     this.placeAtStart();
     this.skier.tricks.resetRun();
+    this.pickups.reset();
+    this.live.reset();
+    const m = this.modeId;
     this.race = {
-      time: 0, cp: null, done: new Set(), crashes: 0, maxSpeed: 0, bestTrick: null,
+      mode: m, time: 0, cp: null, done: new Set(), crashes: 0, maxSpeed: 0, bestTrick: null,
       countdown: 3.2, lastLoc: null, offTimer: 0, crashTimer: 0, finished: false,
+      boost: 0.35, near: new Map(), nearCool: 0, timeLeft: m === 'tricks' ? 90 : 0, bonusTime: 0, gates: 0,
+      maxProgress: 0,
     };
+    this.avalanche.group.visible = m === 'avalanche';
+    this.avalanche.reset(this.world.start.progress);
+    this.recorder.reset();
+    this.ghost.load(m === 'race' && this.settings.ghost ? this.progress.ghost(this.trackDef.id) : null);
     this.chase.snap(this.skier);
     this.mode = 'countdown';
     this.lastCount = null;
-    if (!this.touchEnabled() && !store.get('seenHelp', false)) {
-      this.ui.toast('Halte W für Tempo', 'Leertaste halten und loslassen springt · Pfeile drehen in der Luft', 4);
-      store.set('seenHelp', true);
+    if (!store.get('seenHelp2', false)) {
+      const tip = this.touchEnabled() ? 'Boost-Knopf halten, wenn die blaue Leiste gefüllt ist' : 'Halte W für Tempo · Shift zündet den Boost';
+      this.ui.toast(MODES[m].name, tip, 4);
+      store.set('seenHelp2', true);
+    } else {
+      this.ui.toast(MODES[m].name, MODES[m].desc, 3);
     }
   }
 
@@ -268,11 +302,16 @@ class Game {
       this.clock.getDelta();
     } else if (a === 'checkpoint') {
       if (this.mode === 'paused') this.action('resume');
-      if (this.mode === 'play') this.respawn();
+      if (this.mode === 'play') {
+        if (this.race.mode === 'avalanche') { if (this.skier.state === 'crash') this.respawnHere(); }
+        else this.respawn();
+      }
     } else if (a === 'restart') {
       this.startRun();
     } else if (a === 'quit') {
       this.race = null;
+      this.avalanche.group.visible = false;
+      this.ghost.load(null);
       this.placeAtStart();
       this.ui.show('menu');
     }
@@ -292,10 +331,42 @@ class Game {
     r.lastLoc = w.locate(a.x, a.z);
     r.crashTimer = 0;
     r.offTimer = 0;
+    r.near.clear();
     this.chase.snap(this.skier);
     this.spray.clear();
     this.ui.hideToast();
     this.ui.clearTrick();
+  }
+
+  // Lawinen-Modus: an Ort und Stelle wieder aufstehen (Checkpoints lägen hinter der Lawine)
+  respawnHere() {
+    const r = this.race;
+    const w = this.world;
+    const loc = w.locate(this.skier.pos.x, this.skier.pos.z) || r.lastLoc;
+    const p = loc?.path || w.pathById.main;
+    const s = Math.min(p.length - 2, (loc?.s ?? 0) + 2);
+    const a = p.at(s, {});
+    // freie Querposition suchen
+    let lat = 0;
+    for (const l of [0, -3, 3, -6, 6]) {
+      if (!w.obstacles.some((o) => o.path === p && Math.abs(o.s - s) < 6 && Math.abs(o.lateral - l) < 2.5)) { lat = l; break; }
+    }
+    const x = a.x + a.tz * lat, z = a.z - a.tx * lat;
+    this.skier.placeAt(x, z, Math.atan2(a.tx, a.tz), 6);
+    this.skier.state = 'ride';
+    this.skier.tricks.combo = 0;
+    r.lastLoc = w.locate(x, z);
+    r.crashTimer = 0;
+    r.offTimer = 0;
+    r.near.clear();
+    this.chase.snap(this.skier);
+    this.ui.hideToast();
+    this.ui.clearTrick();
+  }
+
+  addBoost(v) {
+    if (!this.race) return;
+    this.race.boost = Math.min(1, this.race.boost + v);
   }
 
   skierHooks() {
@@ -311,14 +382,25 @@ class Game {
           this.ui.trick(label, sub, 'good');
           if (result.points >= 300) this.audio.trick(result.points);
           if (!this.race.bestTrick || result.points > this.race.bestTrick.points) this.race.bestTrick = { name: result.name, points: result.points };
+          this.addBoost(Math.min(0.5, result.points / 2500));
+        }
+      },
+      onGrindStart: () => { this.vibe = 0; },
+      onGrindEnd: (res) => {
+        if (res && this.mode === 'play') {
+          this.ui.trick(res.name, `+${res.points.toLocaleString('de-DE')} · ${res.time.toFixed(1).replace('.', ',')} s${res.mult > 1 ? ` · x${res.mult}` : ''}`, 'good');
+          this.audio.trick(res.points);
+          this.addBoost(Math.min(0.4, res.points / 2000));
+          if (!this.race.bestTrick || res.points > this.race.bestTrick.points) this.race.bestTrick = { name: res.name, points: res.points };
         }
       },
       onCrash: (reason) => {
         this.audio.crash();
         if (this.settings.cameraShake) this.chase.kick(0.3);
         this.burstAtFeet(50);
-        if (this.race) this.race.crashes++;
-        const tip = this.touchEnabled() ? 'Tippe ↶ für den letzten Checkpoint' : 'R drücken für den letzten Checkpoint';
+        if (this.race) { this.race.crashes++; this.race.near.clear(); }
+        const ava = this.race?.mode === 'avalanche';
+        const tip = ava ? 'Schnell wieder aufstehen …' : this.touchEnabled() ? 'Tippe ↶ für den letzten Checkpoint' : 'R drücken für den letzten Checkpoint';
         this.ui.trick(reason, 'Gestürzt', 'bad', 2.2);
         this.ui.toast('Gestürzt', tip, 3.2);
       },
@@ -375,6 +457,7 @@ class Game {
         else { this.ui.countdown('LOS!'); this.audio.countdown(true); }
       }
       sk.update(dt, c);
+      this.live.update(dt, null, null);
       if (this.race.countdown <= 0.2) {
         this.mode = 'play';
         sk.state = 'ride';
@@ -382,10 +465,16 @@ class Game {
       }
       this.chase.update(dt, sk);
     } else if (this.mode === 'play' || this.mode === 'finished') {
+      if (this.mode === 'play') this.updateBoost(dt, c);
+      else sk.boosting = false;
       sk.update(dt, c);
       if (this.mode === 'play') this.updateRace(dt);
+      else if (this.race?.mode === 'avalanche') this.avalanche.update(dt, this.race.lastLoc?.progress ?? 0);
+      this.live.update(dt, sk, this.race?.lastLoc);
+      this.chase.boostFov += ((sk.boosting ? 5 : 0) - this.chase.boostFov) * Math.min(1, dt * 4);
       this.chase.update(dt, sk);
       this.emitSpray(dt, c);
+      if (sk.boosting) this.emitBoost(dt);
     } else if (this.mode === 'paused') {
       // nichts bewegen
     }
@@ -404,20 +493,61 @@ class Game {
     }
     const riding = this.mode === 'play' || this.mode === 'finished';
     if (riding) {
-      this.audio.ride({ speed: sk.speed, contact: sk.grounded && sk.state !== 'crash' ? 1 : 0, skid: sk.skid || 0, active: true });
+      this.audio.ride({ speed: sk.speed, contact: sk.grounded && sk.state !== 'crash' && !sk.grind ? 1 : 0, skid: sk.skid || 0, active: true });
     }
     if (this.race && (riding || this.mode === 'countdown')) {
-      const loc = this.race.lastLoc;
+      const r = this.race;
+      const loc = r.lastLoc;
+      const total = this.world.finish.progress;
+      // Geist
+      this.ghost.update(r.time, this.mode !== 'countdown');
+      let ghostP = null;
+      if (this.ghost.active && this.ghost.model.root.visible) {
+        const gp = this.ghost.model.root.position;
+        const gl = this.world.locate(gp.x, gp.z);
+        if (gl) ghostP = gl.progress / total;
+      }
+      // Modus-Anzeige
+      let modeText = '', modeWarn = false, avaP = null;
+      if (r.mode === 'tricks') {
+        const tl = Math.max(0, r.timeLeft);
+        modeText = `${Math.floor(tl / 60)}:${String(Math.floor(tl % 60)).padStart(2, '0')}<small>TRICK-ATTACKE</small>`;
+        modeWarn = tl < 10;
+      } else if (r.mode === 'avalanche') {
+        const gap = r.gap ?? 85;
+        modeText = `${Math.max(0, Math.round(gap))} m<small>VORSPRUNG VOR DER LAWINE</small>`;
+        modeWarn = gap < 35;
+        avaP = Math.max(0, this.avalanche.s) / total;
+      }
       this.ui.hud({
-        time: this.race.time,
-        cpText: this.race.cp ? `Checkpoint ${this.race.cp.index + 1}/${this.world.checkpoints.length}` : `Checkpoint 0/${this.world.checkpoints.length}`,
-        progress: loc ? loc.progress / this.world.finish.progress : 0,
+        time: Math.max(0, r.time - r.bonusTime),
+        cpText: r.cp ? `Checkpoint ${r.cp.index + 1}/${this.world.checkpoints.length}` : `Checkpoint 0/${this.world.checkpoints.length}`,
+        progress: loc ? loc.progress / total : 0,
         score: sk.tricks.score,
         combo: sk.tricks.combo > 1 ? sk.tricks.multiplier() : 0,
         speed: sk.state === 'crash' ? 0 : sk.speed,
         fps: this.settings.showFps ? this.fps.value : 0,
-        doneCps: this.race.done,
+        doneCps: r.done,
+        coins: this.pickups.collectedValue,
+        ghost: ghostP, ava: avaP, modeText, modeWarn,
+        boost: r.boost, boosting: sk.boosting,
       });
+      // Tempo-Effekte und Zusatzgeräusche
+      const kmh = sk.state === 'crash' ? 0 : sk.speed * 3.6;
+      const fx = this.settings.speedFx && riding ? Math.min(0.9, Math.max(0, (kmh - 75) / 60) * 0.7 + (sk.boosting ? 0.45 : 0)) : 0;
+      this.ui.speedFx(fx, sk.boosting);
+      const rumble = r.mode === 'avalanche' && riding ? Math.max(0, 1 - (r.gap ?? 100) / 140) : 0;
+      this.ui.avaFx(r.mode === 'avalanche' && this.mode === 'play' ? Math.max(0, 1 - (r.gap ?? 100) / 55) * 0.85 : 0);
+      // Staub der Lawine überholt den Fahrer, wenn sie nah ist
+      if (r.mode === 'avalanche' && this.mode === 'play' && (r.gap ?? 100) < 45 && Math.random() < 0.6) {
+        const k = 1 - (r.gap ?? 100) / 45;
+        const p0 = this.camera.position.clone().add(new THREE.Vector3((Math.random() - 0.5) * 8, Math.random() * 3 - 1, (Math.random() - 0.5) * 8));
+        const v = sk.vel.clone().multiplyScalar(1.15);
+        v.y += 0.5;
+        this.spray.emit(p0, v, Math.ceil(4 * k), 3, 0.6, 1.2);
+      }
+      this.audio.extras({ grind: sk.grind ? 1 : 0, rumble, boost: sk.boosting ? 1 : 0, speed: sk.speed });
+      if (r.mode === 'avalanche' && this.settings.cameraShake && riding) this.chase.kick(rumble * rumble * dt * 0.6);
       this.ui.setAir(!sk.grounded && sk.state === 'ride');
       // Trick-Anzeige während des Sprungs
       if (!sk.grounded && sk.state === 'ride') {
@@ -425,6 +555,7 @@ class Game {
         if (cur && cur.name) this.ui.trick(cur.name, `${cur.points.toLocaleString('de-DE')}`, '', 0.25);
       }
     }
+    else { this.ui.speedFx(0, false); this.ui.avaFx(0); }
     this.ui.tick(dt);
     this.renderer.render(this.scene, this.camera);
   }
@@ -447,6 +578,53 @@ class Game {
     }
   }
 
+  updateBoost(dt, c) {
+    const r = this.race;
+    const sk = this.skier;
+    const can = sk.state === 'ride' && r.boost > 0.01;
+    const was = sk.boosting;
+    sk.boosting = !!(c.boost && can);
+    if (sk.boosting) r.boost = Math.max(0, r.boost - dt * 0.3);
+    if (sk.boosting && !was) {
+      this.audio.boostStart();
+      if (this.settings.cameraShake) this.chase.kick(0.08);
+    }
+  }
+
+  // Knapp vorbei: dicht an Bäumen, Felsen oder Tieren vorbeifahren, ohne sie zu treffen
+  updateNearMiss(dt) {
+    const r = this.race;
+    const sk = this.skier;
+    const w = this.world;
+    r.nearCool -= dt;
+    if (sk.state !== 'ride') { r.near.clear(); return; }
+    const list = w.colliders.query(sk.pos.x, sk.pos.z, 3, this.nearBuf);
+    for (const d of w.dynamic) if (d.active !== false) list.push(d);
+    const seen = new Set();
+    for (const col of list) {
+      if (col.type === 'rail' || col.type === 'post') continue;
+      const d = Math.hypot(sk.pos.x - col.x, sk.pos.z - col.z) - col.r - 0.32;
+      if (d < 1.4 && sk.speed > 11 && sk.grounded) {
+        seen.add(col);
+        r.near.set(col, Math.min(r.near.get(col) ?? 9, d));
+      } else if (d < 3) seen.add(col);
+    }
+    for (const [col, minD] of r.near) {
+      const d = Math.hypot(sk.pos.x - col.x, sk.pos.z - col.z) - col.r - 0.32;
+      if (!seen.has(col) || d > 2.2) {
+        r.near.delete(col);
+        if (r.nearCool <= 0) {
+          const pts = minD < 0.6 ? 150 : 75;
+          sk.tricks.score += pts;
+          this.addBoost(minD < 0.6 ? 0.14 : 0.08);
+          this.ui.bonus(`${minD < 0.6 ? 'Hauchdünn' : 'Knapp'}! +${pts}`, 'blue');
+          this.audio.nearMiss();
+          r.nearCool = 0.5;
+        }
+      }
+    }
+  }
+
   updateRace(dt) {
     const r = this.race;
     const sk = this.skier;
@@ -454,14 +632,44 @@ class Game {
     sk.tricks.tick(sk.time);
     r.time += dt;
     r.maxSpeed = Math.max(r.maxSpeed, sk.state === 'crash' ? 0 : sk.speed);
+    if (r.mode === 'tricks') {
+      r.timeLeft -= dt;
+      if (r.timeLeft <= 0) return this.finishRun('time');
+    }
+    if (r.mode === 'race') this.recorder.sample(r.time, this.model.root, sk.vis.crouch);
+    if (r.mode === 'avalanche') {
+      const prog = r.lastLoc ? r.lastLoc.progress : 0;
+      r.gap = this.avalanche.update(dt, prog);
+      if (r.gap < 2.5) return this.caughtByAvalanche();
+    }
     if (sk.state === 'crash') {
       r.crashTimer += dt;
-      if (r.crashTimer > 3.4) this.respawn();
+      if (r.mode === 'avalanche') { if (r.crashTimer > 1.6) this.respawnHere(); }
+      else if (r.crashTimer > 3.4) this.respawn();
       return;
     }
     const prev = r.lastLoc;
     const loc = w.locate(sk.pos.x, sk.pos.z, prev?.path);
     r.lastLoc = loc || prev;
+    if (loc) r.maxProgress = Math.max(r.maxProgress, loc.progress);
+    // Münzen und Bonus-Tore
+    const events = [];
+    this.pickups.update(dt, sk, prev, loc, events);
+    for (const e of events) {
+      if (e.type === 'coin') {
+        this.audio.coin(e.big);
+        this.addBoost(e.big ? 0.06 : 0.012);
+        if (e.big) this.ui.bonus(`+${e.value} Münzen`);
+      } else if (e.type === 'gate') {
+        r.gates++;
+        this.audio.gate();
+        this.addBoost(0.25);
+        if (r.mode === 'race') { r.bonusTime += 2; this.ui.bonus('Bonus-Tor  −2 s'); }
+        else if (r.mode === 'tricks') { r.timeLeft += 5; this.ui.bonus('Bonus-Tor  +5 s'); }
+        else { this.avalanche.push(40); this.ui.bonus('Bonus-Tor  Lawine +40 m'); }
+      }
+    }
+    this.updateNearMiss(dt);
     if (loc && prev && loc.path === prev.path) {
       // Checkpoints
       for (const cp of w.checkpoints) {
@@ -470,42 +678,117 @@ class Game {
           r.done.add(cp.index);
           if (!r.cp || cp.progress > r.cp.progress) r.cp = cp;
           this.audio.checkpoint();
-          this.ui.toast(`Checkpoint ${cp.index + 1}`, fmtTime(r.time), 1.4);
+          const shown = r.time - r.bonusTime;
+          this.recorder.split(cp.index, shown);
+          const dlt = r.mode === 'race' ? this.ghost.splitDelta(cp.index, shown) : null;
+          if (dlt != null) this.ui.delta(dlt);
+          this.ui.toast(`Checkpoint ${cp.index + 1}`, fmtTime(shown), 1.4);
         }
       }
       // Ziel
       const f = w.finish;
-      if (loc.path === f.path && prev.s < f.s && loc.s >= f.s && loc.edge < 10) this.finishRun();
+      if (loc.path === f.path && prev.s < f.s && loc.s >= f.s && loc.edge < 10) this.finishRun('finish');
     }
     // Abseits der Strecke
     const off = !loc || loc.edge > 45;
     r.offTimer = off ? r.offTimer + dt : 0;
-    if (off && r.offTimer > 1) this.ui.toast('Zurück zur Piste', 'R bringt dich zum letzten Checkpoint', 0.3);
+    if (off && r.offTimer > 1) this.ui.toast('Zurück zur Piste', r.mode === 'avalanche' ? 'Die Lawine kommt!' : 'R bringt dich zum letzten Checkpoint', 0.3);
     if (!loc || loc.edge > 130) {
-      if (r.offTimer > 2) this.respawn();
+      if (r.offTimer > 2) r.mode === 'avalanche' ? this.respawnHere() : this.respawn();
     }
   }
 
-  finishRun() {
+  caughtByAvalanche() {
     const r = this.race;
+    this.skier.doCrash('Von der Lawine erwischt', true);
+    this.audio.caught();
+    if (this.settings.cameraShake) this.chase.kick(0.35);
+    this.burstAtFeet(80);
+    r.caught = true;
+    this.finishRun('caught');
+  }
+
+  finishRun(reason = 'finish') {
+    const r = this.race;
+    if (r.finished) return;
+    const sk = this.skier;
+    const track = this.trackDef;
     this.mode = 'finished';
-    this.skier.state = 'finished';
+    if (sk.state !== 'crash') sk.state = 'finished';
+    sk.boosting = false;
     r.finished = true;
-    this.audio.finish();
-    this.ui.countdown('ZIEL');
-    const prevBest = this.board.best(this.trackDef.id);
-    const score = Math.round(this.skier.tricks.score);
-    const rank = this.board.add(this.trackDef.id, { name: this.playerName || 'Fahrer', time: r.time, score });
+    const reached = reason === 'finish';
+    const shown = Math.max(0, r.time - r.bonusTime);
+    if (reason === 'caught') this.ui.countdown('ERWISCHT');
+    else if (reason === 'time') { this.ui.countdown('ZEIT!'); this.audio.finish(); }
+    else { this.ui.countdown(r.mode === 'avalanche' ? 'ENTKOMMEN' : 'ZIEL'); this.audio.finish(); }
+    const score = Math.round(sk.tricks.score);
+    const coins = this.pickups.collectedValue;
+    const name = this.playerName || 'Fahrer';
+    const ctx = {
+      mode: r.mode, finished: reached, crashes: r.crashes, bestTrick: r.bestTrick?.points || 0,
+      coins, score, grindTime: sk.tricks.grindTime || 0, escaped: r.mode === 'avalanche' && reached, time: shown,
+    };
+    const ev = this.progress.evaluate(track, ctx);
+    if (ev.newMedal || ev.newStars.length) setTimeout(() => this.audio.medal(), 900);
+    const total = this.world.finish.progress;
+    const res = { track: track.name, mode: r.mode, eval: ev, stats: [], title: '', bestLine: '', trickLine: '', nextMedal: '' };
+    res.trickLine = r.bestTrick ? `Bester Trick: ${r.bestTrick.name} (${r.bestTrick.points.toLocaleString('de-DE')} Punkte)` : '';
+    if (r.mode === 'race') {
+      const prevBest = this.board.best(track.id);
+      if (reached) {
+        const rank = this.board.add(BOARD_KEY(track.id, 'race'), { name, time: shown, score, coins, medal: ev.medal }, 'time');
+        res.title = rank === 1 ? 'Neue Bestzeit!' : 'Im Ziel!';
+        res.bestLine = `Platz ${rank} in der Bestenliste${prevBest ? ` · Vorherige Bestzeit ${fmtTime(prevBest.time)}` : ''}`;
+        // Geist speichern, wenn schneller als der bisherige
+        const g = this.progress.ghost(track.id);
+        if (!g || shown < g.time) {
+          this.progress.saveGhost(track.id, this.recorder.result(shown));
+          if (g) res.bestLine += ' · Neuer Geist gespeichert';
+        }
+        const m = track.medals;
+        if (m) {
+          const next = ev.medal === 'gold' ? null : ev.medal === 'silver' ? ['gold', m.gold] : ev.medal === 'bronze' ? ['silver', m.silver] : ['bronze', m.bronze];
+          if (next) res.nextMedal = `${MEDAL_LABEL[next[0]]} ab ${fmtTime(next[1])} – dir fehlen ${(shown - next[1]).toFixed(2).replace('.', ',')} s`;
+        }
+      }
+      res.stats = [['Zeit', fmtTime(shown)], ['Punkte', score.toLocaleString('de-DE')], ['Höchsttempo', `${Math.round(r.maxSpeed * 3.6)} km/h`], ['Stürze', String(r.crashes)]];
+      if (r.bonusTime) res.bestLine = `${res.bestLine}${res.bestLine ? ' · ' : ''}Bonus-Tore: −${r.bonusTime} s`;
+    } else if (r.mode === 'tricks') {
+      const rank = this.board.add(BOARD_KEY(track.id, 'tricks'), { name, time: r.time, score, coins }, 'score');
+      const pb = this.progress.setModeBest(track.id, 'tricks', score, true);
+      res.title = pb.better ? 'Neuer Trick-Rekord!' : reason === 'time' ? 'Zeit abgelaufen!' : 'Im Ziel!';
+      res.bestLine = `Platz ${rank} der Trick-Attacke${pb.prev != null ? ` · Bisher ${pb.prev.toLocaleString('de-DE')}` : ''}`;
+      res.stats = [['Punkte', score.toLocaleString('de-DE')], ['Bester Trick', r.bestTrick ? r.bestTrick.points.toLocaleString('de-DE') : '–'], ['Münzen', String(coins)], ['Stürze', String(r.crashes)]];
+    } else {
+      const frac = reached ? 1 : Math.min(0.999, r.maxProgress / total);
+      const rank = this.board.add(BOARD_KEY(track.id, 'avalanche'), { name, time: r.time, score, coins, dist: frac, escaped: reached }, 'dist');
+      const pb = this.progress.setModeBest(track.id, 'avalanche', frac, true);
+      res.title = reached ? 'Der Lawine entkommen!' : 'Von der Lawine erwischt';
+      res.bestLine = `${reached ? 'Geschafft' : `Du bist ${Math.round(frac * 100)} % weit gekommen`} · Platz ${rank}${pb.better && !reached && pb.prev != null ? ' · neue Bestweite' : ''}`;
+      res.stats = [['Strecke', `${Math.round(frac * 100)} %`], ['Zeit', fmtTime(r.time)], ['Punkte', score.toLocaleString('de-DE')], ['Münzen', String(coins)]];
+    }
     setTimeout(() => {
       if (this.mode !== 'finished') return;
       this.ui.countdown('');
       this.ui.setHud(false);
       this.audio.silenceRide();
-      this.ui.showFinish({
-        track: this.trackDef.name, time: r.time, score, maxSpeed: r.maxSpeed, crashes: r.crashes,
-        rank, prevBest: prevBest?.time, bestTrick: r.bestTrick,
-      });
+      this.ui.showFinish(res);
     }, 2200);
+  }
+
+  emitBoost(dt) {
+    const sk = this.skier;
+    if (!sk.grounded || sk.state !== 'ride') return;
+    this.boostAcc = (this.boostAcc || 0) + dt * 30;
+    if (this.boostAcc < 1) return;
+    this.boostAcc -= 1;
+    const tails = sk.skiTails(this.tailsBuf || (this.tailsBuf = []));
+    for (const t of tails) {
+      const v = sk.vel.clone().multiplyScalar(0.1);
+      v.y += 0.8;
+      this.spray.emit(t, v, 1, 0.6, 0.2, 0.45);
+    }
   }
 
   emitSpray(dt, c) {

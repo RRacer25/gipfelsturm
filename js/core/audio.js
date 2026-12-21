@@ -114,6 +114,69 @@ export class AudioEngine {
     windLfo.connect(lfoGain).connect(this.windFilter.frequency);
     windLfo.start();
     wind.connect(this.windFilter).connect(this.windGain).connect(this.sfx);
+    // Rail-Grind: metallisches Schleifen
+    const grind = this.loopSource(this.noise);
+    this.grindFilter = c.createBiquadFilter();
+    this.grindFilter.type = 'bandpass';
+    this.grindFilter.frequency.value = 3200;
+    this.grindFilter.Q.value = 6;
+    this.grindGain = c.createGain();
+    this.grindGain.gain.value = 0;
+    grind.connect(this.grindFilter).connect(this.grindGain).connect(this.sfx);
+    // Lawine: tiefes Grollen
+    const rumble = this.loopSource(this.brown);
+    const rf = c.createBiquadFilter();
+    rf.type = 'lowpass';
+    rf.frequency.value = 180;
+    this.rumbleGain = c.createGain();
+    this.rumbleGain.gain.value = 0;
+    rumble.connect(rf).connect(this.rumbleGain).connect(this.sfx);
+    // Boost: Rauschen mit hellem Filter
+    const boost = this.loopSource(this.noise);
+    this.boostFilter = c.createBiquadFilter();
+    this.boostFilter.type = 'bandpass';
+    this.boostFilter.frequency.value = 1500;
+    this.boostFilter.Q.value = 1.5;
+    this.boostGain = c.createGain();
+    this.boostGain.gain.value = 0;
+    boost.connect(this.boostFilter).connect(this.boostGain).connect(this.sfx);
+  }
+
+  // Zusatzgeräusche je Frame: grind 0/1, rumble 0..1, boost 0/1
+  extras({ grind = 0, rumble = 0, boost = 0, speed = 0 }) {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    this.grindGain.gain.setTargetAtTime(grind * 0.22, t, 0.03);
+    this.grindFilter.frequency.setTargetAtTime(2600 + speed * 40, t, 0.1);
+    this.rumbleGain.gain.setTargetAtTime(rumble * 0.9, t, 0.2);
+    this.boostGain.gain.setTargetAtTime(boost * 0.16, t, 0.08);
+    this.boostFilter.frequency.setTargetAtTime(1200 + speed * 45, t, 0.1);
+  }
+
+  coin(big) {
+    if (big) this.chime([1046.5, 1318.5, 1568, 2093], 0.1);
+    else { this.tone(1567.98, 0.09, 0.08, 'square'); this.tone(2093, 0.16, 0.07, 'square', 0.06); }
+  }
+
+  gate() {
+    this.chime([880, 1108.7, 1318.5, 1760], 0.14);
+  }
+
+  boostStart() {
+    this.burst({ dur: 0.6, freq: 600, type: 'bandpass', gain: 0.35, sweep: 3, q: 1.2 });
+  }
+
+  nearMiss() {
+    this.burst({ dur: 0.25, freq: 2400, type: 'bandpass', gain: 0.25, sweep: 0.4, q: 2 });
+  }
+
+  medal() {
+    this.chime([523.25, 659.25, 783.99, 1046.5, 1318.5, 1568], 0.15);
+  }
+
+  caught() {
+    this.thump(45, 1, 0.9);
+    this.burst({ dur: 1.6, freq: 500, type: 'lowpass', gain: 0.7, sweep: 0.3 });
   }
 
   // jede Frame: Fahrzustand
@@ -128,12 +191,13 @@ export class AudioEngine {
     this.scrapeGain.gain.setTargetAtTime(on * contact * sk * 0.35, t, 0.04);
     this.scrapeFilter.frequency.setTargetAtTime(1800 + sk * 1800, t, 0.1);
     this.crunchGain.gain.setTargetAtTime(on * contact * (sk * 0.6 + s * 0.15), t, 0.05);
-    this.windGain.gain.setTargetAtTime(on * (0.02 + s * s * 0.42), t, 0.15);
+    this.windGain.gain.setTargetAtTime(on * (0.02 + s * s * 0.58), t, 0.15);
     this.windFilter.frequency.setTargetAtTime(250 + s * 900, t, 0.2);
   }
 
   silenceRide() {
     this.ride({ active: false });
+    this.extras({});
   }
 
   burst({ dur = 0.3, freq = 800, type = 'lowpass', gain = 0.5, sweep = 0, q = 0.8 }) {

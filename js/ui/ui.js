@@ -1,6 +1,7 @@
 // Menüs, HUD und Overlays. Reine DOM-Arbeit, die Spiellogik steckt in main.js.
 
 import { QUALITY } from '../core/settings.js';
+import { MODES, SPECIALS, priceOf, MEDAL_LABEL } from '../game/progress.js';
 
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -22,6 +23,14 @@ export const LOOK_OPTIONS = {
   skis: { label: 'Ski', colors: ['#1a7cf0', '#e8352b', '#ffd400', '#111418', '#f2f4f7', '#2bb673', '#ff5fa2'] },
   gloves: { label: 'Handschuhe', colors: ['#15181c', '#e8352b', '#f2f4f7', '#1a7cf0', '#ff8a00'] },
 };
+
+for (const sp of SPECIALS) if (!LOOK_OPTIONS[sp.key].colors.includes(sp.color)) LOOK_OPTIONS[sp.key].colors.push(sp.color);
+
+const coin = (n) => `<span class="coin-ico"></span>${Math.round(n).toLocaleString('de-DE')}`;
+const starsHtml = (have, n) => `<span class="stars-inline">${Array.from({ length: n }, (_, i) => (have[i] ? '★' : '<i>★</i>')).join('')}</span>`;
+const MODE_ICON = { race: '⏱', tricks: '🤸', avalanche: '🏔' };
+const BOARD_KEY = (trackId, mode) => (mode === 'race' ? trackId : `${trackId}:${mode}`);
+export { BOARD_KEY };
 
 export const LOOK_PRESETS = [
   { name: 'Rennteam', look: { jacket: '#e8352b', pants: '#1f2630', helmet: '#f4f6f8', goggles: '#ff9a1f', skis: '#1a7cf0', gloves: '#15181c' } },
@@ -50,6 +59,12 @@ export class UI {
       for (const x of $('#boardTabs').children) x.classList.toggle('on', x === b);
       this.renderBoard(b.dataset.by);
     });
+    document.getElementById('modeList').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-mode]');
+      if (!b) return;
+      game.audio.click();
+      game.startRun(b.dataset.mode);
+    });
     $('#btnPause').addEventListener('click', () => game.action('pause'));
     $('#btnRespawn').addEventListener('click', () => game.action('checkpoint'));
     $('#btnRespawn').addEventListener('touchstart', (e) => { e.preventDefault(); game.action('checkpoint'); }, { passive: false });
@@ -59,7 +74,7 @@ export class UI {
 
   onGo(id) {
     if (id === 'back') return this.show(this.backTarget || 'menu');
-    if (id === 'play') return this.game.startRun();
+    if (id === 'play') return this.game.startRun(this.game.modeId || 'race');
     this.show(id);
   }
 
@@ -72,9 +87,13 @@ export class UI {
     this.prev = this.current;
     this.current = id;
     if (id === 'menu') this.renderMenu();
+    if (id === 'modes') this.renderModes();
     if (id === 'tracks') this.renderTracks();
     if (id === 'rider') this.renderRider();
-    if (id === 'board') this.renderBoard('time');
+    if (id === 'board') {
+      for (const x of $('#boardTabs').children) x.classList.toggle('on', x.dataset.by === 'time');
+      this.renderBoard('time');
+    }
     if (id === 'settings') this.syncSettings();
     this.game.onScreen(id);
   }
@@ -94,7 +113,6 @@ export class UI {
     const t = this.game.trackDef;
     $('#menuPlaySub').textContent = t.name;
     const best = this.game.board.best(t.id);
-    const bestScore = this.game.board.list(t.id, 'score')[0];
     $('#menuTrack').innerHTML = `
       <span class="diff ${t.difficulty}">${DIFF_LABEL[t.difficulty]}</span>
       <h3>${esc(t.name)}</h3>
@@ -102,9 +120,37 @@ export class UI {
       <div class="stats">
         <div><small>Länge</small><b>${(this.game.world.pathById.main.length / 1000).toFixed(1).replace('.', ',')} km</b></div>
         <div><small>Bestzeit</small><b>${best ? fmtTime(best.time) : '–'}</b></div>
-        <div><small>Rekord</small><b>${bestScore ? bestScore.score.toLocaleString('de-DE') : '–'}</b></div>
+        <div><small>Sterne</small><b>${starsHtml(this.game.progress.stars(t.id), (t.challenges || []).length)}</b></div>
       </div>`;
     $('#keysHint').style.display = this.game.touchEnabled() ? 'none' : '';
+    $('#menuWallet').innerHTML = `${coin(this.game.progress.coins)} &nbsp;·&nbsp; <span class="stars-inline">★</span> ${this.game.progress.totalStars()}`;
+  }
+
+  renderModes() {
+    const g = this.game;
+    const t = g.trackDef;
+    const pr = g.progress;
+    $('#modesTrack').textContent = t.name;
+    const best = g.board.best(t.id);
+    const medal = pr.medal(t.id);
+    const m = t.medals;
+    const info = {
+      race: `<div class="best">${medal ? `<span class="medal-dot ${medal}"></span>${MEDAL_LABEL[medal]} · ` : ''}Bestzeit ${best ? fmtTime(best.time) : '–'}</div>
+        ${m ? `<div class="medals"><span><span class="medal-dot gold"></span>${fmtTime(m.gold)}</span><span><span class="medal-dot silver"></span>${fmtTime(m.silver)}</span><span><span class="medal-dot bronze"></span>${fmtTime(m.bronze)}</span></div>` : ''}`,
+      tricks: `<div class="best">Rekord ${pr.modeBest(t.id, 'tricks') != null ? pr.modeBest(t.id, 'tricks').toLocaleString('de-DE') + ' Punkte' : '–'}</div>`,
+      avalanche: (() => {
+        const b = pr.modeBest(t.id, 'avalanche');
+        return `<div class="best">${b == null ? 'Noch nicht versucht' : b >= 1 ? 'Entkommen!' : `Bestweite ${Math.round(b * 100)} % der Strecke`}</div>`;
+      })(),
+    };
+    $('#modeList').innerHTML = Object.values(MODES)
+      .map((md) => `<button class="mode-card" data-mode="${md.id}"><span class="ico">${MODE_ICON[md.id]}</span><h4>${md.name}</h4><p>${md.desc}</p>${info[md.id]}</button>`)
+      .join('');
+    const have = pr.stars(t.id);
+    $('#challengeBox').innerHTML = (t.challenges || []).length
+      ? `<h5>HERAUSFORDERUNGEN · ${t.name.toUpperCase()}</h5>` +
+        t.challenges.map((c, i) => `<div class="chal ${have[i] ? 'done' : ''}"><span class="st">★</span><span>${esc(c.label)}</span></div>`).join('')
+      : '';
   }
 
   renderTracks() {
@@ -114,14 +160,14 @@ export class UI {
         .map((t) => {
           const best = g.board.best(t.id);
           return `<button class="track-item ${t.id === g.trackDef.id ? 'sel' : ''}" data-track="${esc(t.id)}">
-          <div class="art">${trackArt(t)}</div>
+          <div class="art" ${t.timeOfDay === 'abend' ? 'style="background:linear-gradient(160deg,#f2a27a 0%,#ffd9bf 45%,#fff3e8 60%,#e9c6b5 100%)"' : ''}>${trackArt(t)}</div>
           <div class="body"><span class="diff ${t.difficulty}">${DIFF_LABEL[t.difficulty]}</span>
           <h4>${esc(t.name)}</h4><p>${esc(t.subtitle)} · Bestzeit ${best ? fmtTime(best.time) : '–'}</p>
+          <p>${starsHtml(g.progress.stars(t.id), (t.challenges || []).length)} ${g.progress.medal(t.id) ? `&nbsp;<span class="medal-dot ${g.progress.medal(t.id)}"></span>${MEDAL_LABEL[g.progress.medal(t.id)]}` : ''}</p>
           <p>${t.paths.map((p) => esc(p.name)).join(' · ')}</p></div></button>`;
         })
         .join('') +
-      `<div class="track-item locked"><div class="art" style="background:linear-gradient(160deg,#28344a,#55657d)"></div>
-       <div class="body"><h4>Weitere Strecken</h4><p>Neue Strecken lassen sich als eigene Datei in js/tracks/ ergänzen.</p></div></div>`;
+      '';
     for (const b of document.querySelectorAll('[data-track]')) {
       b.addEventListener('click', () => {
         g.audio.click();
@@ -134,34 +180,79 @@ export class UI {
   // ---------- Charakter ----------
   renderRider() {
     const g = this.game;
+    const pr = g.progress;
     $('#riderName').value = g.playerName;
-    $('#riderPresets').innerHTML = LOOK_PRESETS.map((p, i) => `<button data-preset="${i}">${esc(p.name)}</button>`).join('');
+    $('#riderWallet').innerHTML = `${coin(pr.coins)} · <span class="stars-inline">★</span> ${pr.totalStars()}`;
+    const idxOf = (key, c) => LOOK_OPTIONS[key].colors.indexOf(c);
+    const presetMissing = (p) => Object.entries(p.look).filter(([k, c]) => !pr.isOwned(k, c, idxOf(k, c)));
+    $('#riderPresets').innerHTML = LOOK_PRESETS.map((p, i) => {
+      const miss = presetMissing(p);
+      const cost = miss.reduce((a, [k, c]) => a + priceOf(k, c, idxOf(k, c)).coins, 0);
+      return `<button data-preset="${i}" class="${miss.length ? 'locked' : ''}">${esc(p.name)}${miss.length ? ` · ${coin(cost)}` : ''}</button>`;
+    }).join('');
     for (const b of document.querySelectorAll('[data-preset]')) {
-      b.onclick = () => { g.audio.click(); g.setLook(LOOK_PRESETS[+b.dataset.preset].look); this.renderRider(); };
+      b.onclick = () => {
+        g.audio.click();
+        const p = LOOK_PRESETS[+b.dataset.preset];
+        const miss = presetMissing(p);
+        const cost = miss.reduce((a, [k, c]) => a + priceOf(k, c, idxOf(k, c)).coins, 0);
+        if (miss.length) {
+          if (miss.some(([k, c]) => priceOf(k, c, idxOf(k, c)).stars) || pr.coins < cost) return this.riderMsg(`Dafür fehlen dir noch Münzen (${cost} nötig).`);
+          for (const [k, c] of miss) pr.buy(k, c, idxOf(k, c));
+          g.audio.coin(true);
+        }
+        g.setLook(p.look);
+        this.renderRider();
+      };
     }
     $('#riderOptions').innerHTML = Object.entries(LOOK_OPTIONS)
       .map(([key, o]) => `<div class="field"><span>${o.label}</span><div class="swatches">${o.colors
-        .map((c) => `<button data-look="${key}" data-color="${c}" class="${g.look[key] === c ? 'on' : ''}" style="background:${c}" aria-label="${o.label} ${c}"></button>`)
+        .map((c, i) => {
+          const owned = pr.isOwned(key, c, i);
+          const price = priceOf(key, c, i);
+          const tag = price.stars ? `★${price.stars}` : `${price.coins}`;
+          return `<button data-look="${key}" data-color="${c}" data-i="${i}" class="${g.look[key] === c ? 'on' : ''} ${owned ? '' : 'locked'} ${price.stars ? 'stars' : ''}" data-price="${owned ? '' : tag}" style="background:${c}" aria-label="${o.label} ${c}${owned ? '' : ` gesperrt, ${tag}`}"></button>`;
+        })
         .join('')}</div></div>`)
-      .join('');
+      .join('') + '<p class="note" id="riderMsg">Münzen sammelst du auf der Strecke. Spezialfarben schaltest du mit Sternen aus den Herausforderungen frei.</p>';
     for (const b of document.querySelectorAll('[data-look]')) {
       b.onclick = () => {
         g.audio.click();
-        g.setLook({ [b.dataset.look]: b.dataset.color });
-        for (const x of document.querySelectorAll(`[data-look="${b.dataset.look}"]`)) x.classList.toggle('on', x === b);
+        const key = b.dataset.look, c = b.dataset.color, i = +b.dataset.i;
+        if (!pr.isOwned(key, c, i)) {
+          const price = priceOf(key, c, i);
+          if (price.stars) return this.riderMsg(`Wird mit ${price.stars} Sternen freigeschaltet (du hast ${pr.totalStars()}).`);
+          if (!pr.buy(key, c, i)) return this.riderMsg(`Kostet ${price.coins} Münzen, du hast ${pr.coins}.`);
+          g.audio.coin(true);
+          g.setLook({ [key]: c });
+          return this.renderRider();
+        }
+        g.setLook({ [key]: c });
+        for (const x of document.querySelectorAll(`[data-look="${key}"]`)) x.classList.toggle('on', x === b);
       };
     }
   }
 
+  riderMsg(text) {
+    const el = $('#riderMsg');
+    if (el) { el.textContent = text; el.style.color = '#ffd04d'; }
+  }
+
   // ---------- Bestenliste ----------
-  renderBoard(by) {
+  renderBoard(mode) {
     const g = this.game;
-    const list = g.board.list(g.trackDef.id, by);
+    const t = g.trackDef;
+    $('#boardTrack').textContent = `Strecke: ${t.name} · Strecke wechseln über die Streckenauswahl`;
+    const by = mode === 'race' || mode === 'time' ? 'time' : mode === 'tricks' ? 'score' : 'dist';
+    const key = BOARD_KEY(t.id, mode === 'time' ? 'race' : mode);
+    const list = g.board.list(key, by);
+    const main = (e) => (by === 'time' ? fmtTime(e.time) : by === 'score' ? e.score.toLocaleString('de-DE') : e.escaped ? 'Entkommen' : `${Math.round(e.dist * 100)} %`);
+    const sub = (e) => (by === 'time' ? `${(e.score || 0).toLocaleString('de-DE')} Pkt.` : by === 'score' ? `${e.coins ?? 0} Münzen` : fmtTime(e.time));
     $('#boardList').innerHTML = list.length
-      ? list.map((e, i) => `<div class="row-entry"><span class="rk">${i + 1}</span><span class="nm">${esc(e.name || 'Fahrer')}</span>
-          <span class="v">${by === 'time' ? fmtTime(e.time) : e.score.toLocaleString('de-DE')}</span>
-          <span class="v2">${by === 'time' ? `${e.score.toLocaleString('de-DE')} Pkt.` : fmtTime(e.time)}<br>${new Date(e.date).toLocaleDateString('de-DE')}</span></div>`).join('')
-      : `<div class="empty">Noch keine Zeiten auf ${esc(g.trackDef.name)}. Fahr die erste!</div>`;
+      ? list.map((e, i) => `<div class="row-entry"><span class="rk">${i + 1}</span><span class="nm">${e.medal ? `<span class="medal-dot ${e.medal}"></span>` : ''}${esc(e.name || 'Fahrer')}</span>
+          <span class="v">${main(e)}</span>
+          <span class="v2">${sub(e)}<br>${new Date(e.date).toLocaleDateString('de-DE')}</span></div>`).join('')
+      : `<div class="empty">Noch keine Einträge auf ${esc(t.name)}. Fahr die erste!</div>`;
   }
 
   // ---------- Einstellungen ----------
@@ -196,6 +287,8 @@ export class UI {
     tog('#setSnow', 'snowfall');
     tog('#setFps', 'showFps');
     tog('#setShake', 'cameraShake');
+    tog('#setSpeedFx', 'speedFx');
+    tog('#setGhost', 'ghost');
   }
 
   syncSettings() {
@@ -211,6 +304,8 @@ export class UI {
     $('#setSnow').checked = s.snowfall;
     $('#setFps').checked = s.showFps;
     $('#setShake').checked = s.cameraShake;
+    $('#setSpeedFx').checked = s.speedFx;
+    $('#setGhost').checked = s.ghost;
   }
 
   // ---------- HUD ----------
@@ -226,21 +321,71 @@ export class UI {
     });
   }
 
-  hud({ time, cpText, progress, score, combo, speed, fps, doneCps }) {
+  hud({ time, cpText, progress, score, combo, speed, fps, doneCps, coins = 0, ghost = null, ava = null, modeText = '', modeWarn = false, boost = 0, boosting = false }) {
     $('#hudTime').textContent = fmtTime(time);
     $('#hudCp').textContent = cpText;
     const p = Math.max(0, Math.min(1, progress));
     $('#hudFill').style.width = `${p * 100}%`;
     $('#hudDot').style.left = `${p * 100}%`;
+    const gd = $('#hudGhost');
+    gd.classList.toggle('on', ghost != null);
+    if (ghost != null) gd.style.left = `${Math.max(0, Math.min(1, ghost)) * 100}%`;
+    const av = $('#hudAva');
+    av.classList.toggle('on', ava != null);
+    if (ava != null) av.style.left = `${Math.max(0, Math.min(1, ava)) * 100}%`;
     $('#hudScore').textContent = Math.round(score).toLocaleString('de-DE');
     const c = $('#hudCombo');
     c.textContent = combo > 1 ? `Kombo x${combo}` : 'Punkte';
     c.classList.toggle('combo', combo > 1);
+    $('#hudCoins').textContent = coins;
     const kmh = Math.round(speed * 3.6);
     $('#hudSpeed').textContent = kmh;
-    $('#speedArc').style.strokeDashoffset = String(157 * (1 - Math.min(1, kmh / 120)));
+    $('#speedArc').style.strokeDashoffset = String(157 * (1 - Math.min(1, kmh / 140)));
     $('#fps').textContent = fps ? `${fps} FPS` : '';
     if (this.cpEls) this.cpEls.forEach((el, i) => el.classList.toggle('done', doneCps.has(i)));
+    const hm = $('#hudMode');
+    if (hm.innerHTML !== modeText) hm.innerHTML = modeText;
+    hm.classList.toggle('warn', modeWarn);
+    $('#hudBoost').style.width = `${Math.round(boost * 100)}%`;
+    const bw = $('#hudBoostWrap');
+    bw.classList.toggle('full', boost >= 0.999);
+    bw.classList.toggle('on', boosting);
+    const bb = document.getElementById('btnBoost');
+    if (bb) bb.classList.toggle('ready', boost > 0.15);
+  }
+
+  setTouchHints(touch) {
+    $('#hudBoostKey').textContent = touch ? 'Boost-Knopf halten' : 'Shift halten';
+    $('#hudBoostWrap').classList.toggle('touch', !!touch);
+  }
+
+  delta(d) {
+    const el = $('#hudDelta');
+    if (d == null) { el.className = 'delta'; return; }
+    el.textContent = `${d <= 0 ? '−' : '+'}${Math.abs(d).toFixed(2)}`;
+    el.className = `delta show ${d <= 0 ? 'fast' : 'slow'}`;
+    clearTimeout(this.deltaT);
+    this.deltaT = setTimeout(() => (el.className = 'delta'), 3000);
+  }
+
+  bonus(text, cls = '') {
+    const el = $('#bonusPop');
+    el.textContent = text;
+    el.className = `bonus-pop ${cls}`;
+    void el.offsetWidth;
+    el.className = `bonus-pop show ${cls}`;
+  }
+
+  avaFx(level) {
+    $('#avafx').style.opacity = Math.max(0, Math.min(1, level)).toFixed(2);
+  }
+
+  speedFx(level, boost) {
+    const el = $('#speedfx');
+    const o = Math.max(0, Math.min(1, level));
+    el.style.opacity = o.toFixed(2);
+    el.classList.toggle('boost', boost);
+    if (o > 0.01) el.style.transform = `rotate(${(Math.random() * 6).toFixed(2)}deg) scale(${(1 + Math.random() * 0.03).toFixed(3)})`;
   }
 
   trick(name, sub, kind = '', hold = 1.6) {
@@ -285,14 +430,20 @@ export class UI {
   }
 
   showFinish(r) {
-    $('#finTrack').textContent = r.track;
-    $('#finTitle').textContent = r.rank === 1 ? 'Neue Bestzeit!' : 'Im Ziel!';
-    $('#finTime').textContent = fmtTime(r.time);
-    $('#finScore').textContent = r.score.toLocaleString('de-DE');
-    $('#finSpeed').textContent = `${Math.round(r.maxSpeed * 3.6)} km/h`;
-    $('#finCrashes').textContent = r.crashes;
-    $('#finBest').textContent = `Platz ${r.rank} in der Bestenliste${r.prevBest ? ` · Vorherige Bestzeit ${fmtTime(r.prevBest)}` : ''}`;
-    $('#finTrick').textContent = r.bestTrick ? `Bester Trick: ${r.bestTrick.name} (${r.bestTrick.points.toLocaleString('de-DE')} Punkte)` : 'Tipp: Mit Leertaste abspringen und in der Luft die Pfeiltasten für Saltos und Drehungen nutzen.';
+    $('#finTrack').textContent = `${r.track} · ${MODES[r.mode].name}`;
+    $('#finTitle').textContent = r.title;
+    $('#finGrid').innerHTML = r.stats.map(([k, v]) => `<div><small>${esc(k)}</small><b>${esc(v)}</b></div>`).join('');
+    const ev = r.eval;
+    $('#finMedal').innerHTML = ev.medal
+      ? `<span class="big ${ev.medal}">★</span><div>${MEDAL_LABEL[ev.medal]}-Medaille${ev.newMedal ? ' – neu!' : ''}<small>${r.nextMedal || ''}</small></div>`
+      : r.nextMedal ? `<div><small>${esc(r.nextMedal)}</small></div>` : '';
+    $('#finBest').textContent = r.bestLine || '';
+    $('#finTrick').textContent = r.trickLine || '';
+    const t = this.game.trackDef;
+    $('#finStars').innerHTML = (t.challenges || [])
+      .map((c, i) => `<div class="chal ${ev.stars[i] ? 'done' : ''} ${ev.newStars.includes(i) ? 'new' : ''}"><span class="st">★</span><span>${esc(c.label)}${ev.newStars.includes(i) ? ' – geschafft!' : ''}</span></div>`)
+      .join('');
+    $('#finCoins').innerHTML = `<b>+${coin(ev.earned)}</b> &nbsp; ${ev.breakdown.map(([k, v]) => `${esc(k)} ${v}`).join(' · ') || 'Keine Münzen diesmal'} &nbsp;·&nbsp; Kasse: ${coin(this.game.progress.coins)}`;
     this.show('finish');
   }
 }

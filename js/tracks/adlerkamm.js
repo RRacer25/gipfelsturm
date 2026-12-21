@@ -129,6 +129,43 @@ export default {
     },
   },
 
+  coins: {
+    paths: {
+      main: { gap: [70, 110], count: 6 },
+      wald: { gap: [30, 45], count: 5 },
+      umfahrung: { gap: [45, 60], count: 5 },
+    },
+    big: [
+      { path: 'main', near: [262, 1060], lateral: 5 }, // außen an der Abgrund-Kurve
+      { path: 'wald', near: [48, 1050], lateral: 0 },
+      { path: 'umfahrung', near: [-72, 1700], lateral: 3 },
+    ],
+  },
+
+  // goldene Bonus-Tore: im Rennen -2 s, bei der Trick-Attacke +5 s, bei der Lawine Vorsprung
+  bonusGates: [
+    { path: 'main', near: [-22, 700], lateral: -6 },
+    { path: 'main', near: [245, 1110], lateral: 4 },
+    { path: 'wald', near: [58, 1140], lateral: 0 },
+    { path: 'main', near: [38, 1830], lateral: 6 },
+    { path: 'main', near: [-100, 2170], lateral: -4 },
+  ],
+
+  // Leben auf der Strecke
+  live: [
+    { type: 'groomer', path: 'main', near: [10, 1960], lateral: 5, length: 60 },
+    { type: 'deer', path: 'main', near: [-40, 400] },
+    { type: 'deer', path: 'main', near: [30, 2520] },
+    { type: 'deer', path: 'wald', near: [62, 960] },
+  ],
+
+  medals: { gold: 150, silver: 168, bronze: 190 },
+  challenges: [
+    { type: 'clean', label: 'Ohne Sturz ins Ziel' },
+    { type: 'trick', value: 1500, label: 'Ein Trick mit über 1.500 Punkten' },
+    { type: 'coins', value: 40, label: '40 Münzen in einer Fahrt' },
+  ],
+
   checkpoints: [
     { path: 'main', near: [50, 240] },
     { path: 'main', near: [-30, 690] },

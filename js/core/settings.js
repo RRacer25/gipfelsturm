@@ -40,6 +40,8 @@ export function defaultSettings() {
     sfx: 0.9,
     touchControls: 'auto', // auto | an | aus
     menuMusic: true,
+    speedFx: true,
+    ghost: true,
   };
 }
 

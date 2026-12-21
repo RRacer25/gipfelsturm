@@ -4,6 +4,12 @@
 import assert from 'node:assert/strict';
 import { World } from '../js/world/world.js';
 import track from '../js/tracks/adlerkamm.js';
+import snowpark from '../js/tracks/snowpark.js';
+import * as THREE from 'three';
+import { Pickups } from '../js/game/pickups.js';
+import { LiveTrack } from '../js/game/live.js';
+import { Avalanche } from '../js/game/avalanche.js';
+import { checkChallenge, Progress } from '../js/game/progress.js';
 import { SkierModel } from '../js/player/skier-model.js';
 import { Skier } from '../js/player/skier.js';
 import { trickName, trickPoints, countFlips, spinDegrees, TrickTracker } from '../js/player/tricks.js';
@@ -20,13 +26,15 @@ async function test(name, fn) {
   }
 }
 
-const w = new World(track);
+let w = new World(track);
 await w.build(() => {});
 const events = [];
-const sk = new Skier(w, new SkierModel(), {
+const hooks = {
   onLand: (e) => events.push({ type: 'land', ...e }),
   onCrash: (r) => events.push({ type: 'crash', reason: r }),
-});
+  onGrindEnd: (res, g) => events.push({ type: 'grind', res, time: g.time }),
+};
+let sk = new Skier(w, new SkierModel(), hooks);
 
 function place(pathId, s, lateral, speed) {
   const p = w.pathById[pathId];
@@ -95,10 +103,14 @@ function pilot(pathId, lateral = 0, dodge = true) {
     if (!r) return {};
     const look = 8 + sk.speed * 0.6;
     if (dodge) line = planLine(p, r, line, lateral, look);
-    const a = p.at(r.s + look, {});
+    // Zielpunkt näher wählen, wenn ausgewichen werden muss
+    const aim = Math.abs(line - r.lateral) > 0.6 ? 6 + sk.speed * 0.35 : look;
+    const a = p.at(r.s + aim, {});
     const want = Math.atan2(a.x + a.tz * line - sk.pos.x, a.z - a.tx * line - sk.pos.z);
     const err = Math.atan2(Math.sin(want - sk.heading), Math.cos(want - sk.heading));
-    return { steer: Math.max(-1, Math.min(1, -err * 3)) };
+    // wie ein Mensch: auf engen Stücken mit Hindernissen etwas Tempo rausnehmen
+    const busy = dodge && r.w < 19 && w.obstacles.some((o) => o.path === p && o.s > r.s && o.s < r.s + 35);
+    return { steer: Math.max(-1, Math.min(1, -err * 3)), brake: busy && sk.speed > 19 ? 1 : 0 };
   };
 }
 
@@ -166,27 +178,39 @@ await test('Absprung mit Leertaste hebt ab', () => {
   assert.equal(sk.grounded, false);
 });
 
+// komplette Abfahrt mit Autopilot; gibt Zeit und eingesammelte Münzen zurück
+function fullRun(route, pickups = null, boost = false) {
+  place('main', w.start.s, 0, 0);
+  pickups?.reset();
+  let t = 0, progress = 0;
+  const pilots = {};
+  let prev = w.locate(sk.pos.x, sk.pos.z);
+  while (t < 400 && progress < w.finish.progress) {
+    let pathId = 'main';
+    const loc = w.locate(sk.pos.x, sk.pos.z);
+    for (const b of route) {
+      const p = w.pathById[b];
+      if (loc && loc.progress > p.fromS - 25 && loc.progress < p.toS - 2) pathId = b;
+    }
+    pilots[pathId] ||= pilot(pathId);
+    const ap = pilots[pathId];
+    sk.boosting = boost;
+    simulate(0.25, () => ({ ...ap(), throttle: 1 }));
+    t += 0.25;
+    assert.notEqual(sk.state, 'crash', `Sturz bei Fortschritt ${progress.toFixed(0)}: ${events.find((e) => e.type === 'crash')?.reason}`);
+    const l = w.locate(sk.pos.x, sk.pos.z, prev?.path);
+    if (pickups) pickups.update(0.25, sk, prev, l, []);
+    if (l) { progress = l.progress; prev = l; }
+  }
+  sk.boosting = false;
+  assert.ok(progress >= w.finish.progress, `nur bis ${progress.toFixed(0)} m gekommen`);
+  return { time: t, coins: pickups?.collectedValue ?? 0 };
+}
+
+const runTimes = {};
 for (const [route, label] of [[[], 'Hauptpiste'], [['wald'], 'Waldtrail'], [['umfahrung'], 'Umfahrung']]) {
   await test(`komplette Abfahrt über ${label} ohne Sturz`, () => {
-    place('main', w.start.s, 0, 0);
-    let t = 0, progress = 0;
-    const pilots = {};
-    while (t < 400 && progress < w.finish.progress) {
-      let pathId = 'main';
-      const loc = w.locate(sk.pos.x, sk.pos.z);
-      for (const b of route) {
-        const p = w.pathById[b];
-        if (loc && loc.progress > p.fromS - 25 && loc.progress < p.toS - 2) pathId = b;
-      }
-      pilots[pathId] ||= pilot(pathId);
-      const ap = pilots[pathId];
-      simulate(0.25, () => ({ ...ap(), throttle: 1 }));
-      t += 0.25;
-      assert.notEqual(sk.state, 'crash', `Sturz bei Fortschritt ${progress.toFixed(0)}: ${events.find((e) => e.type === 'crash')?.reason}`);
-      const l = w.locate(sk.pos.x, sk.pos.z);
-      if (l) progress = l.progress;
-    }
-    assert.ok(progress >= w.finish.progress, `nur bis ${progress.toFixed(0)} m gekommen`);
+    runTimes[label] = fullRun(route).time;
   });
 }
 
@@ -267,6 +291,124 @@ await test('Punkte nur bei Landung, Sturz gibt nichts', () => {
   t.land('clean', 3);
   assert.ok(t.score > 0);
 });
+
+console.log('\nBoost, Münzen, Bonus-Tore, Leben auf der Strecke (Adlerkamm)');
+await test('Münzen werden beim Fahren eingesammelt', () => {
+  const pk = new Pickups(w, new THREE.Scene());
+  assert.ok(pk.totalCoins > 100, `nur ${pk.totalCoins} Münzen`);
+  const r = fullRun([], pk);
+  assert.ok(r.coins >= 15, `nur ${r.coins} Münzen eingesammelt`);
+});
+await test('Boost macht schneller', () => {
+  // freies Stück ohne Hindernisse und Rampen suchen
+  let s0 = 900;
+  const clear = (s) => !w.obstacles.some((o) => o.path === w.pathById.main && o.s > s - 5 && o.s < s + 90 && Math.abs(o.lateral) < 4) &&
+    !w.ramps.some((r) => r.path === 'main' && r.s > s - 5 && r.s < s + 120);
+  while (!clear(s0)) s0 += 10;
+  const run = (boost) => {
+    place('main', s0, 0, 18);
+    sk.boosting = boost;
+    simulate(3, pilot('main', 0, false));
+    sk.boosting = false;
+    return sk.speed;
+  };
+  const a = run(false), b = run(true);
+  assert.ok(b > a + 3, `ohne ${a.toFixed(1)}, mit ${b.toFixed(1)} m/s`);
+});
+await test('Bonus-Tore liegen auf der Piste und sind durchfahrbar', () => {
+  assert.ok(w.bonusGates.length >= 4);
+  for (const g of w.bonusGates) {
+    const a = g.path.at(g.s, {});
+    assert.ok(Math.abs(g.lateral) + g.width / 2 < a.w / 2 + 0.5, `Tor bei s=${g.s.toFixed(0)} ragt über den Rand`);
+    assert.ok(!w.obstacles.some((o) => o.path === g.path && Math.abs(o.s - g.s) < 8), 'Hindernis direkt am Tor');
+  }
+});
+await test('Reh springt über die Piste, Pistenraupe fährt', () => {
+  const live = new LiveTrack(w, new THREE.Scene());
+  const deer = live.items.find((i) => i.type === 'deer');
+  const groomer = live.items.find((i) => i.type === 'groomer');
+  const g0 = { x: groomer.cols[0].x, z: groomer.cols[0].z };
+  place(deer.path.id, deer.s0 - 50, 0, 15);
+  const loc = w.locate(sk.pos.x, sk.pos.z);
+  live.update(0.1, sk, loc);
+  assert.equal(deer.state, 'run');
+  const x0 = deer.col.x;
+  for (let i = 0; i < 20; i++) live.update(0.1, sk, loc);
+  assert.ok(Math.abs(deer.col.x - x0) > 3, 'Reh bewegt sich nicht');
+  assert.ok(Math.hypot(groomer.cols[0].x - g0.x, groomer.cols[0].z - g0.z) > 2, 'Pistenraupe steht');
+  w.dynamic.length = 0;
+});
+await test('Lawine holt einen stehenden Fahrer ein', () => {
+  const av = new Avalanche(w, new THREE.Scene());
+  av.reset(w.start.progress);
+  let gap = 99, t = 0;
+  while (gap > 2.5 && t < 30) { gap = av.update(0.1, w.start.progress + 20); t += 0.1; }
+  assert.ok(gap <= 2.5 && t < 15, `nach ${t.toFixed(1)} s noch ${gap.toFixed(0)} m`);
+  // schneller Fahrer bleibt vorn
+  av.reset(w.start.progress);
+  let p = w.start.progress;
+  for (t = 0; t < 30; t += 0.1) { p += 25 * 0.1; gap = av.update(0.1, p); }
+  assert.ok(gap > 20, `nur ${gap.toFixed(0)} m Vorsprung bei 90 km/h`);
+});
+await test('Herausforderungen werden richtig gewertet', () => {
+  assert.ok(checkChallenge({ type: 'clean' }, { finished: true, crashes: 0 }));
+  assert.ok(!checkChallenge({ type: 'clean' }, { finished: true, crashes: 1 }));
+  assert.ok(checkChallenge({ type: 'trick', value: 1500 }, { bestTrick: 1600 }));
+  assert.ok(checkChallenge({ type: 'coins', value: 40 }, { coins: 41 }));
+  assert.ok(checkChallenge({ type: 'avalanche' }, { mode: 'avalanche', escaped: true }));
+  assert.ok(!checkChallenge({ type: 'avalanche' }, { mode: 'race', escaped: true }));
+  const pr = new Progress();
+  const ev = pr.evaluate(track, { mode: 'race', finished: true, crashes: 0, coins: 12, score: 4200, time: track.medals.gold - 1 });
+  assert.equal(ev.medal, 'gold');
+  assert.ok(ev.newStars.includes(0));
+  assert.ok(ev.earned >= 12 + 4 + 30 + 80);
+  assert.ok(pr.buy('jacket', '#1a7cf0', 4));
+});
+
+console.log('\nSnowpark');
+w = new World(snowpark);
+await w.build(() => {});
+sk = new Skier(w, new SkierModel(), hooks);
+for (const [route, label] of [[[], 'Parkpiste'], [['profi'], 'Profi-Linie']]) {
+  await test(`komplette Abfahrt über ${label} ohne Sturz`, () => {
+    runTimes[label] = fullRun(route).time;
+  });
+}
+await test('jeder Kicker im Park wird ohne Trick sauber gelandet', () => {
+  w.ramps.forEach((r, i) => {
+    const ev = rampTrick(i, 0, 0);
+    assert.ok(!ev.some((e) => e.type === 'crash'), `Rampe ${i}: ${ev.map((e) => e.reason || e.quality).join(',')}`);
+    assert.ok(ev.some((e) => e.type === 'land'), `Rampe ${i}: kein Sprung`);
+  });
+});
+await test('Backflip über den großen Park-Kicker', () => {
+  const land = rampTrick(2, -1, 0).find((e) => e.type === 'land');
+  assert.equal(land?.result?.name, 'Backflip');
+});
+await test('Rail-Grind: aufspringen, rutschen, Punkte', () => {
+  for (const r of w.rails) {
+    const back = 10;
+    const x = r.x0 - r.dx * back, z = r.z0 - r.dz * back;
+    sk.placeAt(x, z, Math.atan2(r.dx, r.dz), 9);
+    sk.state = 'ride'; sk.invulnerable = 0; events.length = 0;
+    let grinded = false;
+    simulate(5, () => {
+      if (sk.grind) grinded = true;
+      // auf die Rail-Linie zielen
+      const ax = r.x0 + r.dx * (back + 4) - sk.pos.x, az = r.z0 + r.dz * (back + 4) - sk.pos.z;
+      const proj = (sk.pos.x - r.x0) * r.dx + (sk.pos.z - r.z0) * r.dz;
+      const tx = r.x0 + r.dx * (proj + 6), tz = r.z0 + r.dz * (proj + 6);
+      const want = Math.atan2(tx - sk.pos.x, tz - sk.pos.z);
+      const err = Math.atan2(Math.sin(want - sk.heading), Math.cos(want - sk.heading));
+      return { steer: Math.max(-1, Math.min(1, -err * 3)) };
+    });
+    const g = events.find((e) => e.type === 'grind');
+    assert.ok(grinded && g, `kein Grind auf Rail ${r.path.id}@${r.s0.toFixed(0)}`);
+    assert.ok(g.res && g.res.points > 200, 'zu wenig Punkte');
+    assert.ok(!events.some((e) => e.type === 'crash'), `Sturz nach Rail: ${events.find((e) => e.type === 'crash')?.reason}`);
+  }
+});
+console.log('  Autopilot-Zeiten:', Object.entries(runTimes).map(([k, v]) => `${k} ${v.toFixed(1)} s`).join(', '));
 
 console.log(`\n${passed} bestanden, ${failed} fehlgeschlagen\n`);
 process.exit(failed ? 1 : 0);

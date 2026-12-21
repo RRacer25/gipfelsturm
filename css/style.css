@@ -204,3 +204,95 @@ kbd { display: inline-block; min-width: 24px; padding: 2px 6px; margin-right: 4p
   #btnBrake { width: 74px; height: 74px; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+
+/* ===== Erweiterungen: Modi, Boost, Münzen, Geist, Lawine, Fortschritt ===== */
+.wallet { margin-top: 10px; font: 700 18px/1 var(--head); color: #ffd04d; }
+.coin-ico { display: inline-block; width: 0.9em; height: 0.9em; border-radius: 50%; background: radial-gradient(circle at 35% 35%, #fff3b0, #ffc928 45%, #c98a00); box-shadow: 0 0 0 1px rgba(0,0,0,0.25); vertical-align: -0.1em; margin-right: 4px; }
+.hdr-sub { margin-left: auto; color: var(--mute); font: 700 16px/1 var(--head); letter-spacing: 0.03em; }
+.mode-list { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+.mode-card { text-align: left; border-radius: 14px; border: 2px solid var(--line); background: var(--glass-2); padding: 16px; display: flex; flex-direction: column; gap: 8px; transition: transform 0.12s, border-color 0.12s; min-height: 210px; }
+.mode-card:hover { transform: translateY(-3px); border-color: var(--accent); }
+.mode-card .ico { font-size: 34px; line-height: 1; }
+.mode-card h4 { margin: 0; font: italic 800 28px/1 var(--head); }
+.mode-card p { margin: 0; color: var(--mute); font-size: 14px; flex: 1; }
+.mode-card .best { font: 700 16px/1.2 var(--head); color: var(--accent-2); }
+.mode-card .medals { display: flex; gap: 10px; font-size: 13px; color: var(--mute); }
+.challenge-box { margin-top: 16px; border-top: 1px solid var(--line); padding-top: 12px; }
+.challenge-box h5 { margin: 0 0 8px; font: 700 15px/1 var(--head); letter-spacing: 0.06em; color: var(--accent-2); }
+.chal { display: flex; align-items: center; gap: 10px; padding: 5px 0; font-size: 15px; }
+.chal .st { font-size: 20px; color: rgba(255,255,255,0.25); width: 22px; text-align: center; }
+.chal.done .st { color: #ffd04d; }
+.chal.done span { color: var(--mute); text-decoration: line-through; }
+.stars-inline { color: #ffd04d; letter-spacing: 2px; }
+.stars-inline i { font-style: normal; color: rgba(255,255,255,0.25); }
+.medal-dot { display: inline-block; width: 14px; height: 14px; border-radius: 50%; vertical-align: -2px; margin-right: 4px; box-shadow: inset 0 -2px 0 rgba(0,0,0,0.25); }
+.medal-dot.gold { background: #ffcf3a; } .medal-dot.silver { background: #d3dbe4; } .medal-dot.bronze { background: #d08a4e; } .medal-dot.none { background: rgba(255,255,255,0.18); }
+
+/* HUD-Erweiterungen */
+.hud-time .delta { display: inline-block; margin-top: 6px; padding: 2px 8px; border-radius: 6px; font: italic 800 18px/1.2 var(--head); opacity: 0; transition: opacity 0.2s; }
+.hud-time .delta.show { opacity: 1; }
+.hud-time .delta.fast { background: #1fae5b; } .hud-time .delta.slow { background: #d8321f; }
+.hud-score .coins { display: inline-flex; align-items: center; margin-top: 6px; font: italic 800 20px/1 var(--head); color: #ffd04d; text-shadow: 0 1px 6px rgba(0,0,0,0.5); }
+.hud-score .coins::before { content: ''; width: 16px; height: 16px; margin-right: 5px; border-radius: 50%; background: radial-gradient(circle at 35% 35%, #fff3b0, #ffc928 45%, #c98a00); }
+.hud-progress .track .ghost-dot { display: none; width: 12px; height: 12px; margin: -6px 0 0 -6px; background: #8fd3ff; border: 2px solid rgba(255,255,255,0.8); opacity: 0.85; }
+.hud-progress .track .ghost-dot.on { display: block; }
+.hud-progress .track .ava-mark { display: none; width: 22px; height: 22px; margin: -11px 0 0 -11px; background: #fff; border: 3px solid #5a7390; border-radius: 6px; transform: rotate(45deg); }
+.hud-progress .track .ava-mark.on { display: block; }
+.hud-mode { margin-top: 12px; text-align: center; font: italic 800 26px/1 var(--head); text-shadow: 0 2px 10px rgba(0,20,40,0.55); }
+.hud-mode small { display: block; font: 700 13px/1.2 var(--head); letter-spacing: 0.05em; opacity: 0.85; font-style: normal; }
+.hud-mode.warn { color: #ffd2cc; animation: blink 0.5s infinite alternate; }
+@keyframes blink { to { color: #ff5148; } }
+.hud-boost { position: absolute; left: calc(50% + 96px); bottom: calc(22px + var(--safe-b)); width: 150px; }
+.hud-boost small { font: 700 13px/1 var(--head); letter-spacing: 0.1em; opacity: 0.85; }
+.hud-boost .bar { margin: 5px 0 3px; height: 10px; border-radius: 6px; background: rgba(10,20,35,0.4); box-shadow: 0 0 0 1px rgba(255,255,255,0.35); }
+.hud-boost .bar i { background: linear-gradient(90deg, #39c6ff, #a4f0ff); transition: width 0.1s; }
+.hud-boost em { font: 600 12px/1 var(--body); font-style: normal; color: var(--mute); }
+.hud-boost.full .bar { box-shadow: 0 0 0 1px #a4f0ff, 0 0 14px #39c6ff; }
+.hud-boost.on .bar i { background: linear-gradient(90deg, #ff7a3d, #ffe066); }
+.bonus-pop { position: absolute; left: 50%; top: 34%; transform: translateX(-50%); font: italic 800 26px/1 var(--head); color: #ffd04d; text-shadow: 0 2px 10px rgba(0,0,0,0.5); opacity: 0; pointer-events: none; white-space: nowrap; }
+.bonus-pop.show { animation: rise 0.9s ease-out; }
+.bonus-pop.blue { color: #a4f0ff; }
+@keyframes rise { from { opacity: 0; transform: translate(-50%, 10px) scale(0.9); } 20% { opacity: 1; } to { opacity: 0; transform: translate(-50%, -30px) scale(1.05); } }
+
+/* Tempo-Effekte: Speedlines und Vignette */
+.speedfx { position: absolute; inset: -10%; pointer-events: none; opacity: 0; transition: opacity 0.25s;
+  background:
+    radial-gradient(ellipse at center, rgba(0,0,0,0) 45%, rgba(4,10,20,0.55) 100%),
+    repeating-conic-gradient(from 0deg at 50% 52%, rgba(255,255,255,0.0) 0deg 3.1deg, rgba(255,255,255,0.32) 3.25deg 3.4deg, rgba(255,255,255,0) 3.55deg 9deg);
+  -webkit-mask-image: radial-gradient(ellipse at center, transparent 48%, #000 85%);
+  mask-image: radial-gradient(ellipse at center, transparent 48%, #000 85%); }
+.speedfx.boost { background:
+    radial-gradient(ellipse at center, rgba(0,0,0,0) 40%, rgba(255,110,40,0.35) 100%),
+    repeating-conic-gradient(from 0deg at 50% 52%, rgba(255,240,200,0.0) 0deg 2.6deg, rgba(255,236,190,0.45) 2.75deg 2.95deg, rgba(255,255,255,0) 3.1deg 6.5deg); }
+.avafx { position: absolute; inset: 0; pointer-events: none; opacity: 0; background: radial-gradient(ellipse at 50% 40%, rgba(255,255,255,0) 35%, rgba(235,242,250,0.9) 100%); }
+
+/* Ergebnis */
+.fin-medal { display: flex; align-items: center; gap: 12px; margin-top: 4px; font: italic 800 26px/1 var(--head); }
+.fin-medal .big { width: 46px; height: 46px; border-radius: 50%; display: grid; place-items: center; font-size: 22px; color: #3a2a00; box-shadow: inset 0 -4px 0 rgba(0,0,0,0.2), 0 4px 14px rgba(0,0,0,0.35); }
+.fin-medal .big.gold { background: #ffcf3a; } .fin-medal .big.silver { background: #d3dbe4; } .fin-medal .big.bronze { background: #d08a4e; }
+.fin-medal small { display: block; font: 600 14px/1.3 var(--body); font-style: normal; color: var(--mute); }
+.fin-stars { margin-top: 10px; }
+.fin-stars .chal.new span { color: #ffd04d; text-decoration: none; font-weight: 600; }
+.fin-coins { margin-top: 10px; padding: 10px 12px; border-radius: 12px; background: rgba(255, 201, 40, 0.1); font-size: 14px; color: var(--mute); }
+.fin-coins b { color: #ffd04d; font: italic 800 22px/1 var(--head); }
+
+/* Shop: gesperrte Farben */
+.swatches button.locked { position: relative; opacity: 0.55; }
+.swatches button.locked::after { content: attr(data-price); position: absolute; left: 50%; bottom: -14px; transform: translateX(-50%); font: 700 11px/1 var(--head); color: #ffd04d; white-space: nowrap; }
+.swatches button.locked.stars::after { color: #fff; }
+.swatches { row-gap: 18px; padding-bottom: 12px; }
+.presets button.locked { opacity: 0.6; }
+
+#btnBoost { width: 70px; height: 70px; font-size: 15px; background: rgba(57, 198, 255, 0.35); }
+#btnBoost.ready { border-color: #a4f0ff; box-shadow: 0 0 14px #39c6ff; }
+
+@media (max-width: 760px), (max-height: 520px) {
+  .mode-list { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  .mode-card { min-height: 0; padding: 10px; }
+  .mode-card p { font-size: 12px; }
+  .mode-card h4 { font-size: 22px; }
+  .hud-boost { left: auto; right: calc(18px + var(--safe-r)); bottom: auto; top: calc(90px + var(--safe-t)); width: 120px; }
+  .challenge-box { margin-top: 8px; }
+}
+/* Touch: Boost-Leiste über den Tacho, damit sie nicht unter den Knöpfen liegt */
+.hud-boost.touch { left: 50%; transform: translateX(-50%); bottom: calc(128px + var(--safe-b)); top: auto; right: auto; width: 170px; text-align: center; }

@@ -14,6 +14,7 @@ export class ChaseCamera {
     this.height = 2.3;
     this.baseFov = 64;
     this.shakeEnabled = true;
+    this.boostFov = 0;
     this.t = 0;
   }
 
@@ -68,14 +69,14 @@ export class ChaseCamera {
     this.look.lerp(tl, kl);
     // Wackeln
     this.shake *= Math.exp(-5 * dt);
-    const speedShake = this.shakeEnabled ? Math.max(0, sp - 22) * 0.0012 : 0;
+    const speedShake = this.shakeEnabled ? Math.max(0, sp - 19) * 0.0016 : 0;
     const s = (this.shakeEnabled ? this.shake : 0) + (skier.grounded ? speedShake : 0);
     const cam = this.camera;
     cam.position.copy(this.pos);
     cam.position.x += Math.sin(this.t * 37) * s;
     cam.position.y += Math.sin(this.t * 43 + 1) * s;
     cam.lookAt(this.look);
-    const fov = this.baseFov + far * far * 16;
+    const fov = this.baseFov + far * far * 16 + this.boostFov;
     if (Math.abs(cam.fov - fov) > 0.05) {
       cam.fov += (fov - cam.fov) * Math.min(1, dt * 3);
       cam.updateProjectionMatrix();

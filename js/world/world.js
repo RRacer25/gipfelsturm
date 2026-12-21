@@ -21,6 +21,11 @@ export class World {
     this.ramps = [];
     this.colliders = new ColliderGrid(10);
     this.checkpoints = [];
+    this.rails = [];
+    this.coins = [];
+    this.bonusGates = [];
+    this.dynamic = []; // bewegliche Hindernisse (Pistenraupe, Tiere), werden vom Spiel bewegt
+    this.obstacles = [];
   }
 
   async build(onProgress = () => {}) {
@@ -61,7 +66,10 @@ export class World {
     // 5) Rampen, Hindernisse, Tore
     this.setupRamps();
     this.setupGates();
+    this.setupRails();
+    this.setupBonusGates();
     this.setupHazards();
+    this.setupCoins();
     onProgress(0.88, 'Schanzen werden gebaut');
     await yieldFrame();
   }
@@ -245,6 +253,20 @@ export class World {
         }
       }
     }
+    // Abzweige: an beiden Enden weich an die Höhe der Elternpiste angleichen (keine Stufen an den Anschlüssen)
+    if (p.parent) {
+      const blend = 90;
+      for (let i = 0; i < n; i++) {
+        const d = Math.min(i, n - 1 - i);
+        const r = p.parent.nearest(p.x[i], p.z[i], 200);
+        if (!r) continue;
+        // nah an den Enden oder dicht neben der Elternpiste: deren Höhe übernehmen
+        const kEnd = d > blend ? 0 : 1 - smoothstep(0, blend, d);
+        const kNear = 1 - smoothstep(r.w / 2 + 8, r.w / 2 + 45, r.dist);
+        const k = Math.max(kEnd, kNear);
+        if (k > 0) y[i] = lerp(y[i], r.y, k);
+      }
+    }
     p.y.set(y);
   }
 
@@ -395,6 +417,13 @@ export class World {
           block(s0 - 5, s0 + m.length + 25);
         }
         for (const c of this.checkpoints) if (c.path === p) block(c.s - 16, c.s + 12);
+        for (const r of this.rails) if (r.path === p) block(r.s0 - 25, r.s1 + 15);
+        for (const g of this.bonusGates) if (g.path === p) block(g.s - 14, g.s + 20);
+        for (const l of this.track.live || []) {
+          if (l.path !== p.id) continue;
+          const s0 = this.findS(p, l.near);
+          block(s0 - (l.length || 20) / 2 - 10, s0 + (l.length || 20) / 2 + 10);
+        }
         for (const z of pc.clear || []) {
           const s0 = this.findS(p, z.near);
           block(s0 - (z.before ?? 30), s0 + (z.after ?? 30));
@@ -403,18 +432,71 @@ export class World {
         for (const b of this.paths) {
           if (b.parent !== p) continue;
           block(b.fromS - 20, b.fromS + 25);
-          block(b.toS - 25, b.toS + 20);
+          block(b.toS - 25, b.toS + 40);
         }
         const isFree = (s) => !free.some(([a, b]) => s > a && s < b);
         const [gMin, gMax] = pc.gap || [16, 30];
+        // Fahrbarkeits-Prüfung: Menge erreichbarer Querpositionen talwärts mitführen.
+        // Pro Meter kann man höchstens ~0,22 m seitlich versetzen; jedes Hindernis braucht Abstand.
+        const DL = 0.5, HW = 40, M = (2 * HW) / DL + 1;
+        const own = this.obstacles.filter((o) => o.path === p);
+        let reach = new Uint8Array(M);
+        let sp = 0;
+        {
+          const a = p.at(0, {});
+          for (let j = 0; j < M; j++) reach[j] = Math.abs(-HW + j * DL) < a.w / 2 - 1 ? 1 : 0;
+        }
+        const sweep = (st, from, to, list) => {
+          let r = st;
+          for (let x = from + 1; x <= to; x++) {
+            const a = p.at(Math.min(x, p.length), {});
+            const lim = a.w / 2 - 1;
+            const shift = Math.max(1, Math.round(0.22 / DL));
+            const nr = new Uint8Array(M);
+            for (let j = 0; j < M; j++) {
+              if (!r[j]) continue;
+              for (let k = Math.max(0, j - shift); k <= Math.min(M - 1, j + shift); k++) nr[k] = 1;
+            }
+            for (let j = 0; j < M; j++) {
+              if (!nr[j]) continue;
+              const l = -HW + j * DL;
+              if (Math.abs(l) > lim) { nr[j] = 0; continue; }
+              for (const o of list) {
+                if (Math.abs(o.s - x) > 2.5) continue;
+                const need = (o.kind === 'tree' ? 0.6 : o.scale * 0.85) + 1.35;
+                if (Math.abs(o.lateral - l) < need) { nr[j] = 0; break; }
+              }
+            }
+            // zu schmale Lücken (unter 2 m) zählen nicht als Durchfahrt
+            for (let j = 0; j < M; ) {
+              if (!nr[j]) { j++; continue; }
+              let k = j;
+              while (k < M && nr[k]) k++;
+              if (k - j < 4) for (let q = j; q < k; q++) nr[q] = 0;
+              j = k;
+            }
+            r = nr;
+          }
+          return r;
+        };
+        const passable = (r) => {
+          let run = 0, best = 0;
+          for (let j = 0; j < M; j++) { run = r[j] ? run + 1 : 0; best = Math.max(best, run); }
+          return best >= 3;
+        };
         for (let s = 0; s < p.length; s += lerp(gMin, gMax, rnd())) {
           if (!isFree(s)) continue;
           const a = p.at(s, {});
           const half = a.w / 2 - 1.2;
           if (half < 3) continue;
+          // enge Kurven freihalten: Krümmung über ±8 m
+          const ta = p.at(Math.max(0, s - 8), {}), tb = p.at(Math.min(p.length, s + 8), {});
+          const curv = Math.abs(Math.atan2(ta.tx * tb.tz - ta.tz * tb.tx, ta.tx * tb.tx + ta.tz * tb.tz)) / 16;
+          if (curv > (pc.maxCurv ?? 0.011)) continue;
           const minGap = pc.minGap ?? 6;
-          // 1–3 Hindernisse pro Reihe, mit mindestens einer freien Gasse
-          const n = rnd() < (pc.pair ?? 0.3) ? (rnd() < (pc.triple ?? 0.25) ? 3 : 2) : 1;
+          // 1–3 Hindernisse pro Reihe, mit mindestens einer freien Gasse; auf schmalen Stücken nur eins
+          let n = rnd() < (pc.pair ?? 0.3) ? (rnd() < (pc.triple ?? 0.25) ? 3 : 2) : 1;
+          if (a.w < 18 && !p.parent) n = 1;
           const lats = [];
           for (let t = 0; t < 12 && lats.length < n; t++) {
             const l = (rnd() * 2 - 1) * half;
@@ -425,24 +507,145 @@ export class World {
           let widest = 0;
           for (let i = 1; i < edges.length; i++) widest = Math.max(widest, edges[i] - edges[i - 1] - 2.4);
           if (widest < minGap) lats.pop();
+          const row = [];
           for (const lat of lats) {
             const ds = (rnd() - 0.5) * 4;
             const b = p.at(s + ds, {});
             const tree = rnd() < (pc.trees ?? 0.4);
-            this.obstacles.push({
+            row.push({
               x: b.x + b.tz * lat, z: b.z - b.tx * lat,
               kind: tree ? 'tree' : 'rock',
               scale: tree ? 0.75 + rnd() * 0.55 : 0.8 + rnd() * 0.8,
               path: p, s: s + ds, lateral: lat,
             });
           }
+          // Reihe nur übernehmen, wenn danach noch eine erreichbare Gasse bleibt (sonst Hindernisse einzeln weglassen)
+          const to = Math.floor(s + 5);
+          while (row.length) {
+            const test = sweep(reach, sp, to, [...own, ...row]);
+            if (passable(test)) { reach = test; sp = to; break; }
+            row.pop();
+          }
+          if (!row.length) { reach = sweep(reach, sp, to, own); sp = to; }
+          for (const o of row) { this.obstacles.push(o); own.push(o); }
         }
       }
     }
     this.addObstacleColliders();
   }
 
+  // Rails zum Grinden: gerade Stangen entlang der Piste
+  setupRails() {
+    for (const r of this.track.rails || []) {
+      const p = this.pathById[r.path];
+      const s0 = this.findS(p, r.near);
+      const a = p.at(s0, {}), b = p.at(s0 + r.length, {});
+      const lat = r.lateral || 0;
+      const x0 = a.x + a.tz * lat, z0 = a.z - a.tx * lat;
+      const x1 = b.x + b.tz * lat, z1 = b.z - b.tx * lat;
+      const h = r.height ?? 0.55;
+      const y0 = this.surface(x0, z0) + h, y1 = this.surface(x1, z1) + h;
+      const len = Math.hypot(x1 - x0, z1 - z0);
+      this.rails.push({
+        ...r, path: p, s0, s1: s0 + r.length, x0, z0, x1, z1, y0, y1, h, len,
+        dx: (x1 - x0) / len, dz: (z1 - z0) / len,
+        cx: (x0 + x1) / 2, cz: (z0 + z1) / 2,
+        style: r.style || 'rail',
+      });
+    }
+  }
+
+  // Punkt auf dem Rail (t von 0 bis 1)
+  railPoint(r, t, out) {
+    out.x = r.x0 + (r.x1 - r.x0) * t;
+    out.y = r.y0 + (r.y1 - r.y0) * t;
+    out.z = r.z0 + (r.z1 - r.z0) * t;
+    return out;
+  }
+
+  // Goldene Bonus-Tore an riskanten Stellen
+  setupBonusGates() {
+    for (const g of this.track.bonusGates || []) {
+      const p = this.pathById[g.path];
+      const s = this.findS(p, g.near);
+      const a = p.at(s, {});
+      const lat = g.lateral || 0;
+      this.bonusGates.push({
+        path: p, s, lateral: lat, width: g.width || 3.6,
+        x: a.x + a.tz * lat, z: a.z - a.tx * lat, tx: a.tx, tz: a.tz,
+        y: this.surface(a.x + a.tz * lat, a.z - a.tx * lat),
+      });
+    }
+  }
+
+  // Münzen: Reihen auf der Piste (um Hindernisse herum), Bögen über den Schanzen, große Münzen an versteckten Stellen
+  setupCoins() {
+    const cfg = this.track.coins || {};
+    const rnd = mulberry32(this.track.seed + 1717);
+    const add = (x, z, y, value = 1, kind = 'coin') => this.coins.push({ x, z, y, value, kind });
+    const blocked = (p, s, lat, rad = 2.4) =>
+      this.obstacles.some((o) => o.path === p && Math.abs(o.s - s) < rad + 1 && Math.abs(o.lateral - lat) < rad) ||
+      this.rails.some((r) => r.path === p && s > r.s0 - 3 && s < r.s1 + 3 && Math.abs((r.lateral || 0) - lat) < 2);
+    for (const p of this.paths) {
+      const pc = cfg.paths?.[p.id];
+      if (!pc) continue;
+      const rampZones = this.ramps.filter((r) => r.path === p.id).map((r) => [r.s - 12, r.s + r.length + 30]);
+      for (let s = pc.start ?? 40; s < p.length - (pc.end ?? 40); s += lerp(pc.gap[0], pc.gap[1], rnd())) {
+        if (rampZones.some(([a, b]) => s > a && s < b)) continue;
+        if (!p.parent && (s < this.start.s + 20 || s > this.finish.s - 5)) continue;
+        const a0 = p.at(s, {});
+        const hw = a0.w / 2 - 1.5;
+        const n = pc.count || 6;
+        const base = (rnd() * 2 - 1) * hw * 0.6;
+        const wave = (rnd() < 0.5 ? -1 : 1) * hw * 0.35;
+        for (let i = 0; i < n; i++) {
+          const si = s + i * 4;
+          const a = p.at(si, {});
+          const lat = clamp(base + Math.sin((i / Math.max(1, n - 1)) * Math.PI) * wave, -(a.w / 2 - 1.5), a.w / 2 - 1.5);
+          if (blocked(p, si, lat)) continue;
+          const x = a.x + a.tz * lat, z = a.z - a.tx * lat;
+          add(x, z, this.surface(x, z) + 1.0);
+        }
+      }
+    }
+    // Bögen über den Schanzen: typische Flugbahn
+    if (cfg.air !== false) {
+      for (const r of this.ramps) {
+        const v = r.coinSpeed || 17;
+        const lipX = r.ox + r.tx * r.length, lipZ = r.oz + r.tz * r.length;
+        const lipY = this.surface(lipX - r.tx * 0.05, lipZ - r.tz * 0.05);
+        const vh = v * Math.cos(r.lipRad), vy = v * Math.sin(r.lipRad);
+        for (let t = 0.3; t <= 1.3; t += 0.2) {
+          const x = lipX + r.tx * vh * t, z = lipZ + r.tz * vh * t;
+          const y = lipY + vy * t - 4.905 * t * t + 1.0;
+          if (y < this.surface(x, z) + 1.4) break;
+          add(x, z, y, t > 0.6 && t < 0.8 ? 5 : 1, t > 0.6 && t < 0.8 ? 'big' : 'coin');
+        }
+      }
+    }
+    // Münzen auf den Rails
+    for (const r of this.rails) {
+      for (let t = 0.15; t < 0.95; t += 0.2) {
+        const x = r.x0 + (r.x1 - r.x0) * t, z = r.z0 + (r.z1 - r.z0) * t;
+        add(x, z, r.y0 + (r.y1 - r.y0) * t + 1.1);
+      }
+    }
+    // große Münzen (10) an versteckten oder riskanten Stellen
+    for (const b of cfg.big || []) {
+      const p = this.pathById[b.path];
+      const a = p.at(this.findS(p, b.near), {});
+      const lat = b.lateral || 0;
+      const x = a.x + a.tz * lat, z = a.z - a.tx * lat;
+      add(x, z, this.surface(x, z) + (b.height ?? 1.3), 10, 'big');
+    }
+  }
+
   addObstacleColliders() {
+    for (const r of this.rails) {
+      for (let d = 0.5; d < r.len; d += 0.8) {
+        this.colliders.add({ x: r.x0 + r.dx * d, z: r.z0 + r.dz * d, r: 0.12, h: r.h + 0.05, type: 'rail', rail: r });
+      }
+    }
     for (const o of this.obstacles) {
       if (o.kind === 'tree') {
         this.colliders.add({ x: o.x, z: o.z, r: 0.35 + 0.25 * o.scale, h: 8 * o.scale, type: 'tree', pisteTree: true, scale: o.scale });

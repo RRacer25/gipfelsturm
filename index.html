@@ -32,15 +32,25 @@
     <h1 class="logo">GIPFEL<span>STURM</span></h1>
     <p class="tag">Ski Downhill</p>
     <nav class="menu-nav">
-      <button class="primary" data-go="play"><b>Spielen</b><small id="menuPlaySub">Adlerkamm</small></button>
+      <button class="primary" data-go="modes"><b>Spielen</b><small id="menuPlaySub">Adlerkamm</small></button>
       <button data-go="tracks"><b>Streckenauswahl</b></button>
       <button data-go="rider"><b>Charakter</b></button>
       <button data-go="board"><b>Bestenliste</b></button>
       <button data-go="settings"><b>Einstellungen</b></button>
     </nav>
-    <p class="keys-hint" id="keysHint">W beschleunigen · S bremsen · A/D lenken · Leertaste springen · Pfeile für Tricks · R Checkpoint</p>
+    <p class="keys-hint" id="keysHint">W beschleunigen · S bremsen · A/D lenken · Leertaste springen · Pfeile für Tricks · Shift Boost · R Checkpoint</p>
+    <p class="wallet" id="menuWallet"></p>
   </div>
   <aside class="track-card" id="menuTrack"></aside>
+</section>
+
+<!-- Spielmodus -->
+<section id="modes" class="screen panel-screen">
+  <div class="panel wide">
+    <header><button class="back" data-go="menu" aria-label="Zurück">‹</button><h2>Spielmodus</h2><span class="hdr-sub" id="modesTrack"></span></header>
+    <div id="modeList" class="mode-list"></div>
+    <div id="challengeBox" class="challenge-box"></div>
+  </div>
 </section>
 
 <!-- Streckenauswahl -->
@@ -54,7 +64,7 @@
 <!-- Charakter -->
 <section id="rider" class="screen side-screen">
   <div class="panel side">
-    <header><button class="back" data-go="menu" aria-label="Zurück">‹</button><h2>Charakter</h2></header>
+    <header><button class="back" data-go="menu" aria-label="Zurück">‹</button><h2>Charakter</h2><span class="hdr-sub" id="riderWallet"></span></header>
     <label class="field"><span>Fahrername</span><input id="riderName" maxlength="16" autocomplete="off" placeholder="Dein Name"></label>
     <div id="riderPresets" class="presets"></div>
     <div id="riderOptions"></div>
@@ -66,9 +76,11 @@
   <div class="panel">
     <header><button class="back" data-go="menu" aria-label="Zurück">‹</button><h2>Bestenliste</h2></header>
     <div class="tabs" id="boardTabs">
-      <button data-by="time" class="on">Schnellste Zeit</button>
-      <button data-by="score">Meiste Punkte</button>
+      <button data-by="time" class="on">Zeitrennen</button>
+      <button data-by="tricks">Trick-Attacke</button>
+      <button data-by="avalanche">Lawinen-Flucht</button>
     </div>
+    <p class="note" id="boardTrack"></p>
     <div id="boardList"></div>
     <p class="note">Gespeichert auf diesem Gerät.</p>
   </div>
@@ -86,6 +98,8 @@
       <label class="field toggle"><span>FPS anzeigen</span><input type="checkbox" id="setFps"></label>
       <h3>Kamera</h3>
       <label class="field toggle"><span>Kamera-Wackeln</span><input type="checkbox" id="setShake"></label>
+      <label class="field toggle"><span>Tempo-Effekte (Speedlines)</span><input type="checkbox" id="setSpeedFx"></label>
+      <label class="field toggle"><span>Geisterfahrer anzeigen</span><input type="checkbox" id="setGhost"></label>
       <label class="field"><span>Kamera-Abstand</span><input type="range" id="setCamDist" min="0.7" max="1.5" step="0.05"></label>
       <h3>Ton</h3>
       <label class="field"><span>Gesamt</span><input type="range" id="setMaster" min="0" max="1" step="0.05"></label>
@@ -97,7 +111,7 @@
         <div><kbd>W</kbd> Beschleunigen / Hocke</div><div><kbd>S</kbd> Bremsen</div>
         <div><kbd>A</kbd><kbd>D</kbd> Lenken</div><div><kbd>Leertaste</kbd> Halten und loslassen: Sprung</div>
         <div><kbd>↑</kbd><kbd>↓</kbd> Frontflip / Backflip</div><div><kbd>←</kbd><kbd>→</kbd> Drehung</div>
-        <div><kbd>R</kbd> Letzter Checkpoint</div><div><kbd>Esc</kbd> Pause</div>
+        <div><kbd>Shift</kbd> Boost (Leiste füllt sich durch Tricks, knappe Manöver, Münzen)</div><div><kbd>R</kbd> Letzter Checkpoint</div><div><kbd>Esc</kbd> Pause</div>
       </div>
     </div>
   </div>
@@ -105,16 +119,21 @@
 
 <!-- HUD -->
 <section id="hud" class="screen">
+  <div id="speedfx" class="speedfx"></div>
+  <div id="avafx" class="avafx"></div>
   <div class="hud-top">
-    <div class="hud-time"><b id="hudTime">0:00.00</b><small id="hudCp">Checkpoint –</small></div>
-    <div class="hud-progress"><div class="track" id="hudTrack"><i id="hudFill"></i><span id="hudDot"></span></div></div>
-    <div class="hud-score"><b id="hudScore">0</b><small id="hudCombo">Punkte</small></div>
+    <div class="hud-time"><b id="hudTime">0:00.00</b><small id="hudCp">Checkpoint –</small><span id="hudDelta" class="delta"></span></div>
+    <div class="hud-progress"><div class="track" id="hudTrack"><i id="hudFill"></i><span id="hudGhost" class="ghost-dot"></span><span id="hudAva" class="ava-mark"></span><span id="hudDot"></span></div>
+      <div id="hudMode" class="hud-mode"></div></div>
+    <div class="hud-score"><b id="hudScore">0</b><small id="hudCombo">Punkte</small><span class="coins" id="hudCoins">0</span></div>
     <button id="btnPause" class="hud-btn" aria-label="Pause">❚❚</button>
   </div>
   <div id="trickPop" class="trick-pop"></div>
   <div id="toast" class="toast"></div>
   <div id="countdown" class="countdown"></div>
   <div class="hud-speed"><svg viewBox="0 0 120 70"><path d="M10 64 A50 50 0 0 1 110 64" class="arc-bg"/><path id="speedArc" d="M10 64 A50 50 0 0 1 110 64" class="arc"/></svg><b id="hudSpeed">0</b><small>km/h</small></div>
+  <div class="hud-boost" id="hudBoostWrap"><small>BOOST</small><div class="bar"><i id="hudBoost"></i></div><em id="hudBoostKey">Shift</em></div>
+  <div id="bonusPop" class="bonus-pop"></div>
   <div id="fps" class="fps"></div>
 </section>
 
@@ -133,6 +152,7 @@
       <button id="btnTuck" aria-label="Hocke">Hocke</button>
       <button id="btnBrake" aria-label="Bremsen">Bremse</button>
       <button id="btnJump" aria-label="Springen">Sprung</button>
+      <button id="btnBoost" aria-label="Boost">Boost</button>
     </div>
   </div>
   <button id="btnRespawn" class="hud-btn respawn" aria-label="Zum Checkpoint">↶</button>
@@ -157,14 +177,12 @@
   <div class="panel">
     <p class="eyebrow" id="finTrack">Adlerkamm</p>
     <h2 id="finTitle">Im Ziel!</h2>
-    <div class="fin-grid">
-      <div><small>Zeit</small><b id="finTime">0:00.00</b></div>
-      <div><small>Punkte</small><b id="finScore">0</b></div>
-      <div><small>Höchsttempo</small><b id="finSpeed">0 km/h</b></div>
-      <div><small>Stürze</small><b id="finCrashes">0</b></div>
-    </div>
+    <div class="fin-grid" id="finGrid"></div>
+    <div id="finMedal" class="fin-medal"></div>
     <p id="finBest" class="fin-best"></p>
     <p id="finTrick" class="note"></p>
+    <div id="finStars" class="fin-stars"></div>
+    <div id="finCoins" class="fin-coins"></div>
     <nav class="menu-nav row">
       <button class="primary" data-act="restart"><b>Nochmal</b></button>
       <button data-act="quit"><b>Hauptmenü</b></button>
