@@ -33,7 +33,7 @@ const store_hasGuestProgress = () => {
   return !!(g.coins || g.stars || g.medals || (g.board && Object.keys(g.board).length));
 };
 // Blauer Haken hinter dem Namen (vom Owner vergeben)
-export const badge = (on) => (on ? '<span class="vbadge" title="Verifiziert" aria-label="verifiziert"><svg viewBox="0 0 24 24"><path d="M12 1.5l2.6 1.9 3.2-.1 1 3 2.6 1.9-1 3.1 1 3.1-2.6 1.9-1 3-3.2-.1L12 22.5l-2.6-1.9-3.2.1-1-3-2.6-1.9 1-3.1-1-3.1 2.6-1.9 1-3 3.2.1z" fill="#1d8cf8"/><path d="M7.4 12.3l3 3 6.2-6.4" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></span>' : '');
+export const badge = (on) => (on ? '<span class="vbadge" title="Verifiziert" aria-label="verifiziert"><svg viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="17" height="17" rx="4" transform="rotate(-12 12 12)" fill="#1d8cf8"/><path d="M7.6 12.2l3 3 5.8-6" fill="none" stroke="#fff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span>' : '');
 export const ROLE_LABEL = { owner: 'Owner', mod: 'Moderator', player: 'Spieler' };
 const coin = (n) => `<span class="coin-ico"></span>${Math.round(n).toLocaleString('de-DE')}`;
 const starsHtml = (have, n) => `<span class="stars-inline">${Array.from({ length: n }, (_, i) => (have[i] ? '★' : '<i>★</i>')).join('')}</span>`;
