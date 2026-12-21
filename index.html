@@ -42,6 +42,37 @@
     <p class="wallet" id="menuWallet"></p>
   </div>
   <aside class="track-card" id="menuTrack"></aside>
+  <button class="acct-chip" data-go="account" id="acctChip"></button>
+</section>
+
+<!-- Anmelden / Registrieren -->
+<section id="auth" class="screen panel-screen">
+  <div class="panel auth-panel">
+    <header><button class="back" data-go="authback" aria-label="Zurück" id="authBack">‹</button><h2>Konto</h2></header>
+    <p class="note" id="authIntro">Mit einem Konto wird dein Fortschritt online gespeichert. So hast du Münzen, Sterne und Ausrüstung auf dem PC und dem iPad und stehst in der Online-Bestenliste.</p>
+    <div class="tabs" id="authTabs">
+      <button data-tab="login" class="on">Anmelden</button>
+      <button data-tab="register">Registrieren</button>
+    </div>
+    <form id="authForm" autocomplete="on">
+      <label class="field"><span>Name</span><input id="authNick" maxlength="16" autocomplete="username" autocapitalize="off" spellcheck="false" required></label>
+      <label class="field"><span>Passwort</span><input id="authPw" type="password" maxlength="200" autocomplete="current-password" required></label>
+      <label class="field toggle hidden" id="authTakeWrap"><span>Bisherigen Fortschritt mitnehmen</span><input type="checkbox" id="authTake" checked></label>
+      <p class="auth-err" id="authErr"></p>
+      <nav class="menu-nav row">
+        <button class="primary" type="submit" id="authSubmit"><b>Anmelden</b></button>
+        <button type="button" id="authGuest"><b>Ohne Konto spielen</b></button>
+      </nav>
+    </form>
+  </div>
+</section>
+
+<!-- Konto-Verwaltung -->
+<section id="account" class="screen panel-screen">
+  <div class="panel">
+    <header><button class="back" data-go="menu" aria-label="Zurück">‹</button><h2>Konto</h2><span class="hdr-sub" id="acctStatus"></span></header>
+    <div class="set-scroll" id="acctBody"></div>
+  </div>
 </section>
 
 <!-- Spielmodus -->
@@ -80,9 +111,13 @@
       <button data-by="tricks">Trick-Attacke</button>
       <button data-by="avalanche">Lawinen-Flucht</button>
     </div>
+    <div class="tabs small" id="boardSrc">
+      <button data-src="online" class="on">Online</button>
+      <button data-src="local">Dieses Gerät</button>
+    </div>
     <p class="note" id="boardTrack"></p>
     <div id="boardList"></div>
-    <p class="note">Gespeichert auf diesem Gerät.</p>
+    <p class="note" id="boardNote">Gespeichert auf diesem Gerät.</p>
   </div>
 </section>
 
@@ -181,6 +216,7 @@
     <div id="finMedal" class="fin-medal"></div>
     <p id="finBest" class="fin-best"></p>
     <p id="finTrick" class="note"></p>
+    <p id="finOnline" class="fin-online"></p>
     <div id="finStars" class="fin-stars"></div>
     <div id="finCoins" class="fin-coins"></div>
     <nav class="menu-nav row">

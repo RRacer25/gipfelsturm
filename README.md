@@ -1,14 +1,43 @@
 # Gipfelsturm – 3D Ski Downhill im Browser
 
-Ein 3D-Ski-Downhill-Spiel für PC und iPad, gebaut mit Three.js. Kein Build-Schritt, keine Server-Logik: einfach die Seite ausliefern und spielen.
+Ein 3D-Ski-Downhill-Spiel für PC und iPad, gebaut mit Three.js. Kein Build-Schritt. Das Spiel läuft auch ohne Server (als Gast). Für Online-Konten gibt es einen kleinen Server, der kostenlos bei Cloudflare läuft (wie bei Apfeljagd).
 
 ## Starten
+
+Mit Konto-Server (Node.js 22.13 oder neuer):
+
+```bash
+npm start
+```
+
+Ohne Server, nur als Gast:
 
 ```bash
 python3 -m http.server 8080
 ```
 
 Dann `http://localhost:8080` öffnen. (Wegen der ES-Module muss die Seite über einen Webserver laufen, nicht per Doppelklick.)
+
+## Konten
+
+Wie bei Apfeljagd: Anmelden und Registrieren mit Name und Passwort, Konto wechseln, Abmelden, auf allen Geräten abmelden, Passwort ändern, Konto löschen.
+
+- Jedes Konto hat einen eigenen Spielstand (Münzen, Sterne, Medaillen, Ausrüstung, Bestzeiten). Er wird automatisch auf dem Server gespeichert. Auf PC und iPad ist er damit gleich.
+- Mehrere Konten bleiben auf dem Gerät gespeichert, damit man schnell wechseln kann (Menü oben rechts).
+- Online-Bestenliste pro Strecke und Modus: die beste Fahrt jedes Kontos.
+- Wer ohne Konto spielt, ist Gast. Der Gast-Fortschritt kann beim Registrieren mitgenommen werden.
+- Wird auf zwei Geräten gleichzeitig gespielt, werden die Spielstände zusammengeführt, ohne dass etwas verloren geht.
+- Passwörter werden mit scrypt gespeichert, Sitzungen nur als Hash. Falsche Anmeldungen sind begrenzt (8 pro Name, 30 pro IP in 15 Minuten).
+- Geisterfahrer bleiben auf dem jeweiligen Gerät (zu groß für die Cloud).
+
+### Kostenlos bei Cloudflare betreiben
+
+1. Bei https://dash.cloudflare.com anmelden (dasselbe Konto wie für Apfeljagd geht).
+2. „Workers & Pages“ → „Create“ → „Import a repository“ → dieses Repository (`gipfelsturm`), Branch `main`. Build-Befehl leer lassen, Deploy-Befehl `npx wrangler deploy`.
+3. Die Adresse lautet `https://gipfelsturm.<dein-name>.workers.dev`. Dort läuft das Spiel mit Konten.
+4. Damit auch die GitHub-Pages-Version Konten hat, die Worker-Adresse in `js/core/config.js` bei `API_URL` eintragen.
+
+Lokal testen: `npm run cf:dev`. Weitere Seiten, die die API nutzen dürfen, stehen in der Variablen `ALLOWED_ORIGINS` (kommagetrennt).
 
 ## Steuerung
 
@@ -52,7 +81,12 @@ js/player/skier-model.js  Fahrer-Modell mit prozeduralen Animationen
 js/game/camera.js     Verfolger-, Menü- und Showroom-Kamera
 js/game/particles.js  Schneespray und Schneefall
 js/core/              Eingabe, Sound (Web Audio, prozedural), Einstellungen, Speicher
+js/core/account.js    Konten im Spiel: Anmelden, Wechseln, Spielstand synchronisieren
+js/core/config.js     Adresse des Konto-Servers für die GitHub-Pages-Version
+server/               Konto-API (Konten, Sitzungen, Spielstand, Online-Bestenliste), SQLite
+worker/               Cloudflare-Anbindung (Worker + Durable Object mit Datenbank)
 tests/run-tests.mjs   Automatische Tests für Welt, Physik und Tricks
+tests/server.test.mjs Tests für Konten, Spielstand und Online-Bestenliste
 ```
 
 ## Erweitern
@@ -66,7 +100,7 @@ tests/run-tests.mjs   Automatische Tests für Welt, Physik und Tricks
 ## Tests
 
 ```bash
-npm install   # nur für die Tests (three als devDependency)
+npm install
 npm test
 ```
 

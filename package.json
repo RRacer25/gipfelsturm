@@ -5,10 +5,16 @@
   "description": "3D-Ski-Downhill im Browser (Three.js)",
   "type": "module",
   "scripts": {
-    "start": "python3 -m http.server 8080",
-    "test": "node tests/run-tests.mjs"
+    "start": "node --no-warnings=ExperimentalWarning server/node.js",
+    "test": "node tests/run-tests.mjs && node --no-warnings=ExperimentalWarning --test tests/server.test.mjs",
+    "cf:dev": "wrangler dev",
+    "cf:deploy": "wrangler deploy"
   },
   "devDependencies": {
-    "three": "0.170.0"
+    "three": "0.170.0",
+    "wrangler": "^4.176.2"
+  },
+  "engines": {
+    "node": ">=22.13"
   }
 }

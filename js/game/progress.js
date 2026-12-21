@@ -28,8 +28,9 @@ export function priceOf(key, color, index) {
 }
 
 export class Progress {
-  constructor() {
-    this.owned = store.get('owned', {});
+  // immer frisch aus dem Speicher lesen: der Spielstand kann durch die Cloud-Synchronisierung ersetzt werden
+  get owned() {
+    return store.get('owned', {});
   }
 
   get coins() {
@@ -66,14 +67,13 @@ export class Progress {
     const p = priceOf(key, color, index);
     if (p.stars || this.coins < p.coins) return false;
     this.addCoins(-p.coins);
-    this.owned[`${key}:${color}`] = true;
-    store.set('owned', this.owned);
+    store.set('owned', { ...this.owned, [`${key}:${color}`]: true });
     return true;
   }
 
   grant(key, color) {
-    this.owned[`${key}:${color}`] = true;
-    store.set('owned', this.owned);
+    if (this.owned[`${key}:${color}`]) return;
+    store.set('owned', { ...this.owned, [`${key}:${color}`]: true });
   }
 
   medalFor(track, time) {

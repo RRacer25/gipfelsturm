@@ -1,0 +1,169 @@
+// Plattformunabhängiger Kern der API: Node (server/node.js) und Cloudflare (worker/) rufen dispatch() auf.
+import { HttpError, bad, notFound, now } from './util.js';
+import { config } from './config.js';
+import * as auth from './auth.js';
+import { q, tx } from './db.js';
+
+const MAX_SAVE = 200_000; // Zeichen; Spielstand ohne Geister ist deutlich kleiner
+const MODES = ['race', 'tricks', 'avalanche'];
+
+function parseBody(text) {
+  if (!text) return {};
+  if (text.length > MAX_SAVE + 10_000) throw bad('Anfrage zu groß.');
+  try { return JSON.parse(text); } catch { throw bad('Ungültiges JSON.'); }
+}
+
+const profile = (acc) => ({ id: acc.id, nick: acc.nick, createdAt: acc.created_at });
+
+function loadSave(accountId) {
+  const r = q('SELECT data, rev, updated_at FROM saves WHERE account_id = ?').get(accountId);
+  if (!r) return { data: null, rev: 0, updatedAt: 0 };
+  let data = null;
+  try { data = JSON.parse(r.data); } catch { /* defekt: wie leer behandeln */ }
+  return { data, rev: r.rev, updatedAt: r.updated_at };
+}
+
+function storeSave(accountId, data, baseRev) {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) throw bad('Spielstand fehlt.');
+  const text = JSON.stringify(data);
+  if (text.length > MAX_SAVE) throw bad('Spielstand zu groß.');
+  return tx(() => {
+    const cur = loadSave(accountId);
+    if (Number(baseRev ?? -1) !== cur.rev) throw new HttpError(409, 'Spielstand wurde auf einem anderen Gerät geändert.', { save: cur });
+    const rev = cur.rev + 1;
+    const t = now();
+    q('INSERT INTO saves (account_id, data, rev, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(account_id) DO UPDATE SET data = excluded.data, rev = excluded.rev, updated_at = excluded.updated_at')
+      .run(accountId, text, rev, t);
+    return { rev, updatedAt: t };
+  });
+}
+
+// ---- Online-Bestenliste: pro Konto und Liste nur der beste Eintrag ----
+const boardKey = (track, mode) => {
+  const t = String(track || '');
+  if (!/^[a-z0-9-]{2,32}$/.test(t)) throw bad('Unbekannte Strecke.');
+  if (!MODES.includes(mode)) throw bad('Unbekannter Modus.');
+  return `${t}:${mode}`;
+};
+const ORDER = {
+  race: 'time ASC, created_at ASC',
+  tricks: 'score DESC, created_at ASC',
+  avalanche: 'escaped DESC, dist DESC, time ASC, created_at ASC',
+};
+// Ist Eintrag a besser als b?
+function better(mode, a, b) {
+  if (!b) return true;
+  if (mode === 'race') return a.time < b.time;
+  if (mode === 'tricks') return a.score > b.score;
+  if (a.escaped !== b.escaped) return a.escaped > b.escaped;
+  if (a.dist !== b.dist) return a.dist > b.dist;
+  return a.time < b.time;
+}
+function rankOf(board, mode, e) {
+  let r;
+  if (mode === 'race') r = q('SELECT COUNT(*) AS n FROM scores WHERE board = ? AND (time < ? OR (time = ? AND created_at < ?))').get(board, e.time, e.time, e.created_at);
+  else if (mode === 'tricks') r = q('SELECT COUNT(*) AS n FROM scores WHERE board = ? AND (score > ? OR (score = ? AND created_at < ?))').get(board, e.score, e.score, e.created_at);
+  else r = q('SELECT COUNT(*) AS n FROM scores WHERE board = ? AND (escaped > ? OR (escaped = ? AND (dist > ? OR (dist = ? AND (time < ? OR (time = ? AND created_at < ?))))))')
+    .get(board, e.escaped, e.escaped, e.dist, e.dist, e.time, e.time, e.created_at);
+  return Number(r.n) + 1;
+}
+const num = (v, lo, hi) => { const n = Number(v); if (!Number.isFinite(n) || n < lo || n > hi) throw bad('Ungültiger Wert.'); return n; };
+
+function submitScore(acc, b) {
+  const mode = String(b.mode || '');
+  const board = boardKey(b.track, mode);
+  const e = {
+    time: num(b.time ?? 0, 0, 3600),
+    score: Math.round(num(b.score ?? 0, 0, 5_000_000)),
+    dist: num(b.dist ?? 0, 0, 1),
+    escaped: b.escaped ? 1 : 0,
+    medal: ['gold', 'silver', 'bronze'].includes(b.medal) ? b.medal : null,
+    created_at: now(),
+  };
+  if (mode === 'race' && e.time < 20) throw bad('Ungültige Zeit.');
+  return tx(() => {
+    const prev = q('SELECT * FROM scores WHERE account_id = ? AND board = ?').get(acc.id, board);
+    const improved = better(mode, e, prev);
+    if (improved) {
+      q('INSERT INTO scores (account_id, board, time, score, dist, escaped, medal, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(account_id, board) DO UPDATE SET time = excluded.time, score = excluded.score, dist = excluded.dist, escaped = excluded.escaped, medal = excluded.medal, created_at = excluded.created_at')
+        .run(acc.id, board, e.time, e.score, e.dist, e.escaped, e.medal, e.created_at);
+    }
+    const best = improved ? e : prev;
+    return { improved, rank: rankOf(board, mode, best) };
+  });
+}
+
+const entry = (r, rank, meId) => ({ rank, nick: r.nick, time: r.time, score: r.score, dist: r.dist, escaped: !!r.escaped, medal: r.medal, date: r.created_at, me: r.account_id === meId });
+
+function listBoard(acc, track, mode) {
+  const board = boardKey(track, mode);
+  const rows = q(`SELECT s.*, a.nick FROM scores s JOIN accounts a ON a.id = s.account_id WHERE s.board = ? ORDER BY ${ORDER[mode]} LIMIT 10`).all(board);
+  const entries = rows.map((r, i) => entry(r, i + 1, acc?.id));
+  let me = null;
+  if (acc) {
+    const mine = q('SELECT s.*, a.nick FROM scores s JOIN accounts a ON a.id = s.account_id WHERE s.account_id = ? AND s.board = ?').get(acc.id, board);
+    if (mine) me = entry(mine, rankOf(board, mode, mine), acc.id);
+  }
+  const total = Number(q('SELECT COUNT(*) AS n FROM scores WHERE board = ?').get(board).n);
+  return { entries, me, total };
+}
+
+// Routen: [Methode, Pfad, Handler(ctx), braucht Login]
+const routes = [];
+const route = (method, path, fn, needAuth = true) => routes.push({ method, path, fn, needAuth });
+
+route('GET', '/api/health', () => ({ ok: true, game: 'gipfelsturm' }), false);
+route('POST', '/api/register', ({ b, ip, device }) => {
+  const r = auth.register(b.nick, b.password, ip, device);
+  // Gast-Fortschritt kann direkt mitgenommen werden
+  if (b.save && typeof b.save === 'object') storeSave(r.id, b.save, 0);
+  const acc = q('SELECT * FROM accounts WHERE id = ?').get(r.id);
+  return { token: r.session, profile: profile(acc), save: loadSave(r.id) };
+}, false);
+route('POST', '/api/login', ({ b, ip, device }) => {
+  const r = auth.login(b.nick, b.password, ip, device);
+  const acc = q('SELECT * FROM accounts WHERE id = ?').get(r.id);
+  return { token: r.session, profile: profile(acc), save: loadSave(r.id) };
+}, false);
+route('GET', '/api/me', ({ acc }) => profile(acc));
+route('POST', '/api/logout', ({ token }) => { auth.revokeSession(token); return { ok: true }; });
+route('POST', '/api/logout-all', ({ acc }) => { auth.revokeAllSessions(acc.id); return { ok: true }; });
+route('POST', '/api/password', ({ acc, b }) => { auth.changePassword(acc.id, b.oldPassword, b.newPassword); return { ok: true }; });
+route('POST', '/api/delete', ({ acc, b }) => { auth.deleteAccount(acc.id, b.password); return { ok: true }; });
+route('GET', '/api/save', ({ acc }) => loadSave(acc.id));
+route('POST', '/api/save', ({ acc, b }) => storeSave(acc.id, b.data, b.baseRev));
+route('POST', '/api/score', ({ acc, b }) => submitScore(acc, b));
+route('GET', '/api/board', ({ acc, url }) => listBoard(acc, url.searchParams.get('track'), url.searchParams.get('mode')), false);
+
+// CORS: die GitHub-Pages-Version ruft die API von einer anderen Adresse auf.
+// Anmeldung läuft über einen Bearer-Token (keine Cookies), daher kein CSRF-Risiko.
+export function corsHeaders(origin) {
+  if (!origin || !config.allowedOrigins.includes(origin)) return {};
+  return {
+    'Access-Control-Allow-Origin': origin,
+    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+    'Access-Control-Max-Age': '86400',
+    Vary: 'Origin',
+  };
+}
+
+// req: { method, url (URL), headers (klein geschrieben), ip, bodyText() }  ->  { status, data }
+export async function dispatch(req) {
+  try {
+    const r = routes.find((x) => x.method === req.method && x.path === req.url.pathname);
+    if (!r) throw notFound('Unbekannter Endpunkt.');
+    const h = req.headers.authorization || '';
+    const token = h.startsWith('Bearer ') ? h.slice(7) : null;
+    const acc = auth.accountFromToken(token);
+    if (r.needAuth && !acc) throw new HttpError(401, 'Bitte neu anmelden.');
+    const b = req.method === 'POST' ? parseBody(await req.bodyText()) : {};
+    const device = String(req.headers['user-agent'] || '').slice(0, 120);
+    const out = await r.fn({ b, acc, token, url: req.url, ip: req.ip, device });
+    return { status: 200, data: out ?? { ok: true } };
+  } catch (e) {
+    if (e instanceof HttpError) return { status: e.status, data: { error: e.message, ...(e.extra || {}) } };
+    console.error(e);
+    return { status: 500, data: { error: 'Interner Serverfehler.' } };
+  }
+}

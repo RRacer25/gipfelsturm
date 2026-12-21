@@ -90,7 +90,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); ou
 .field > span { font-size: 14px; color: var(--mute); display: flex; justify-content: space-between; }
 .field em { font-style: normal; color: var(--ink); }
 .field.toggle { flex-direction: row; justify-content: space-between; align-items: center; min-height: 40px; }
-input[type=text], input:not([type]) { font: 16px var(--body); color: var(--ink); background: var(--glass-2); border: 1px solid var(--line); border-radius: 10px; padding: 11px 12px; }
+input[type=text], input[type=password], input:not([type]) { font: 16px var(--body); color: var(--ink); background: var(--glass-2); border: 1px solid var(--line); border-radius: 10px; padding: 11px 12px; }
 input[type=range] { width: 100%; accent-color: var(--accent); height: 32px; }
 input[type=checkbox] { appearance: none; -webkit-appearance: none; width: 52px; height: 30px; border-radius: 30px; background: rgba(255, 255, 255, 0.16); position: relative; cursor: pointer; transition: background 0.15s; }
 input[type=checkbox]::after { content: ''; position: absolute; top: 3px; left: 3px; width: 24px; height: 24px; border-radius: 50%; background: #fff; transition: transform 0.15s; }
@@ -296,3 +296,56 @@ kbd { display: inline-block; min-width: 24px; padding: 2px 6px; margin-right: 4p
 }
 /* Touch: Boost-Leiste über den Tacho, damit sie nicht unter den Knöpfen liegt */
 .hud-boost.touch { left: 50%; transform: translateX(-50%); bottom: calc(128px + var(--safe-b)); top: auto; right: auto; width: 170px; text-align: center; }
+
+/* ---------- Konten ---------- */
+.hidden { display: none !important; }
+.acct-chip { position: absolute; top: calc(18px + var(--safe-t)); right: calc(22px + var(--safe-r)); display: flex; align-items: center; gap: 10px; padding: 8px 16px 8px 8px; border-radius: 30px; background: var(--glass); border: 1px solid var(--line); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); font: 700 18px/1 var(--head); letter-spacing: 0.02em; max-width: 46vw; }
+.acct-chip:hover { border-color: rgba(255, 255, 255, 0.4); }
+.acct-chip .av { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; background: var(--accent); color: #fff; font: 800 18px/1 var(--head); flex: none; }
+.acct-chip .av.guest { background: rgba(255, 255, 255, 0.18); }
+.acct-chip .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.acct-chip small { display: block; font: 500 12px/1.2 var(--body); color: var(--mute); letter-spacing: 0; margin-top: 2px; }
+.auth-panel { width: min(480px, 100%); overflow-y: auto; }
+.auth-panel .tabs { margin-top: 14px; }
+.auth-err { min-height: 20px; color: #ff8f7a; font-size: 14px; margin: 6px 0 0; }
+.auth-panel .menu-nav { margin-top: 12px; }
+.auth-panel .menu-nav button b { font-size: 21px; }
+.tabs.small button { min-height: 34px; font-size: 14px; }
+#boardSrc { margin-bottom: 8px; }
+.acct-card { display: flex; align-items: center; gap: 14px; padding: 14px; border-radius: 14px; background: var(--glass-2); border: 1px solid var(--line); }
+.acct-card .av { width: 48px; height: 48px; border-radius: 50%; display: grid; place-items: center; background: var(--accent); font: 800 24px/1 var(--head); flex: none; }
+.acct-card .av.guest { background: rgba(255, 255, 255, 0.18); }
+.acct-card b { font: 800 26px/1 var(--head); display: block; }
+.acct-card small { color: var(--mute); font-size: 13px; }
+.acct-list { display: flex; flex-direction: column; gap: 6px; }
+.acct-row { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 12px; background: var(--glass-2); border: 1px solid var(--line); }
+.acct-row .av { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; background: rgba(255, 75, 43, 0.75); font: 800 16px/1 var(--head); flex: none; }
+.acct-row .av.guest { background: rgba(255, 255, 255, 0.18); }
+.acct-row .nm { flex: 1; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.acct-row.on { border-color: var(--accent); }
+.acct-row button { min-height: 36px; padding: 0 14px; border-radius: 9px; background: rgba(255, 255, 255, 0.1); font-weight: 600; font-size: 14px; }
+.acct-row button.go { background: var(--accent); }
+.acct-row button.x { padding: 0 10px; color: var(--mute); }
+.acct-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.acct-actions button { min-height: 40px; padding: 0 14px; border-radius: 10px; background: var(--glass-2); border: 1px solid var(--line); font-weight: 600; font-size: 14px; }
+.acct-actions button.danger { color: #ff8f7a; }
+.acct-actions button.primary { background: var(--accent); border-color: var(--accent); }
+.acct-form { display: none; margin-top: 10px; padding: 12px; border-radius: 12px; background: var(--glass-2); }
+.acct-form.open { display: block; }
+.acct-form .row2 { display: flex; gap: 8px; flex-wrap: wrap; }
+.acct-form input { flex: 1 1 160px; }
+.acct-form button { min-height: 40px; padding: 0 16px; border-radius: 10px; background: var(--accent); font-weight: 700; }
+.acct-msg { min-height: 18px; font-size: 13px; color: var(--mute); margin: 8px 0 0; }
+.acct-msg.err { color: #ff8f7a; }
+.acct-msg.ok { color: #7be0a0; }
+.sync-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; background: #7be0a0; vertical-align: middle; }
+.sync-dot.saving { background: #ffd04d; }
+.sync-dot.error, .sync-dot.expired, .sync-dot.offline { background: #ff8f7a; }
+.fin-online { margin: 6px 0 0; font-size: 14px; color: #a4f0ff; min-height: 0; }
+.fin-online:empty { display: none; }
+.row-entry.me { background: rgba(255, 75, 43, 0.16); border-radius: 10px; }
+.board-sep { text-align: center; color: var(--mute); font-size: 13px; padding: 2px 0; }
+@media (max-height: 520px) {
+  .acct-chip { top: calc(10px + var(--safe-t)); font-size: 16px; }
+  .acct-chip .av { width: 28px; height: 28px; font-size: 15px; }
+}

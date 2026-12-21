@@ -1,1 +1,4 @@
 node_modules
+.cf-assets
+.wrangler
+data

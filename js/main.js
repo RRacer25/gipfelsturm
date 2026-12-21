@@ -12,6 +12,7 @@ import { AudioEngine } from './core/audio.js';
 import { Input, TouchControls } from './core/input.js';
 import { defaultSettings, resolveQuality, isTouchDevice } from './core/settings.js';
 import { store, LocalLeaderboard } from './core/storage.js';
+import { account } from './core/account.js';
 import { TRACKS, trackById } from './tracks/index.js';
 import { UI, fmtTime, BOARD_KEY } from './ui/ui.js';
 import { Pickups } from './game/pickups.js';
@@ -27,7 +28,7 @@ class Game {
     this.tracks = TRACKS;
     this.settings = { ...defaultSettings(), ...store.get('settings', {}) };
     this.look = { ...DEFAULT_LOOK, ...store.get('look', {}) };
-    this.playerName = store.get('name', '');
+    this.playerName = account.current?.nick || store.get('name', '');
     this.board = new LocalLeaderboard();
     this.trackDef = trackById(store.get('track', TRACKS[0].id));
     this.mode = 'loading';
@@ -63,7 +64,8 @@ class Game {
       if (document.hidden && this.mode === 'play') this.action('pause');
     });
     await this.loadTrack(this.trackDef);
-    this.ui.show('menu');
+    if (account.needsAuthPrompt()) this.ui.openAuth('login');
+    else this.ui.show('menu');
     this.loop();
   }
 
@@ -179,7 +181,7 @@ class Game {
 
   // ---------- Bildschirme ----------
   onScreen(id) {
-    if (id === 'menu' || id === 'tracks' || id === 'board' || (id === 'settings' && this.mode !== 'paused')) {
+    if (id === 'menu' || id === 'tracks' || id === 'board' || id === 'auth' || id === 'account' || (id === 'settings' && this.mode !== 'paused')) {
       if (this.mode !== 'loading') this.mode = 'menu';
       this.ui.setHud(false);
       this.audio.setMusic(this.settings.menuMusic);
@@ -205,6 +207,7 @@ class Game {
   }
 
   setName(n) {
+    if (account.current) return; // mit Konto ist der Kontoname der Fahrername
     this.playerName = n.trim().slice(0, 16);
     store.set('name', this.playerName);
   }
@@ -762,18 +765,25 @@ class Game {
       res.stats = [['Punkte', score.toLocaleString('de-DE')], ['Bester Trick', r.bestTrick ? r.bestTrick.points.toLocaleString('de-DE') : '–'], ['Münzen', String(coins)], ['Stürze', String(r.crashes)]];
     } else {
       const frac = reached ? 1 : Math.min(0.999, r.maxProgress / total);
+      res.dist = frac;
       const rank = this.board.add(BOARD_KEY(track.id, 'avalanche'), { name, time: r.time, score, coins, dist: frac, escaped: reached }, 'dist');
       const pb = this.progress.setModeBest(track.id, 'avalanche', frac, true);
       res.title = reached ? 'Der Lawine entkommen!' : 'Von der Lawine erwischt';
       res.bestLine = `${reached ? 'Geschafft' : `Du bist ${Math.round(frac * 100)} % weit gekommen`} · Platz ${rank}${pb.better && !reached && pb.prev != null ? ' · neue Bestweite' : ''}`;
       res.stats = [['Strecke', `${Math.round(frac * 100)} %`], ['Zeit', fmtTime(r.time)], ['Punkte', score.toLocaleString('de-DE')], ['Münzen', String(coins)]];
     }
+    // Online-Bestenliste (nur mit Konto)
+    let online = null;
+    if (r.mode === 'race' && reached) online = account.submitScore({ track: track.id, mode: 'race', time: shown, score, medal: ev.medal });
+    else if (r.mode === 'tricks') online = account.submitScore({ track: track.id, mode: 'tricks', time: r.time, score });
+    else if (r.mode === 'avalanche') online = account.submitScore({ track: track.id, mode: 'avalanche', time: r.time, score, dist: res.dist, escaped: reached });
     setTimeout(() => {
       if (this.mode !== 'finished') return;
       this.ui.countdown('');
       this.ui.setHud(false);
       this.audio.silenceRide();
       this.ui.showFinish(res);
+      if (online) online.then((o) => this.ui.onlineRank(o));
     }, 2200);
   }
 
@@ -818,9 +828,12 @@ class Game {
 const NO_INPUT = { steer: 0, throttle: 0, brake: 0, flip: 0, spin: 0, jumpHeld: false };
 const frame = () => new Promise((r) => requestAnimationFrame(() => r()));
 
-const game = new Game();
-window.__game = game;
-game.init().catch((e) => {
+// Erst das Konto laden (richtiger Spielstand), dann das Spiel starten
+account.boot().catch((e) => console.warn('Konto', e)).then(() => {
+  const game = new Game();
+  window.__game = game;
+  return game.init();
+}).catch((e) => {
   console.error(e);
   const t = document.getElementById('loadText');
   if (t) t.textContent = 'Fehler beim Laden: ' + e.message;

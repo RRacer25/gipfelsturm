@@ -2,6 +2,8 @@
 
 import { QUALITY } from '../core/settings.js';
 import { MODES, SPECIALS, priceOf, MEDAL_LABEL } from '../game/progress.js';
+import { account } from '../core/account.js';
+import { store as storeRef } from '../core/storage.js';
 
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -26,6 +28,10 @@ export const LOOK_OPTIONS = {
 
 for (const sp of SPECIALS) if (!LOOK_OPTIONS[sp.key].colors.includes(sp.color)) LOOK_OPTIONS[sp.key].colors.push(sp.color);
 
+const store_hasGuestProgress = () => {
+  const g = storeRef.guestSnapshot();
+  return !!(g.coins || g.stars || g.medals || (g.board && Object.keys(g.board).length));
+};
 const coin = (n) => `<span class="coin-ico"></span>${Math.round(n).toLocaleString('de-DE')}`;
 const starsHtml = (have, n) => `<span class="stars-inline">${Array.from({ length: n }, (_, i) => (have[i] ? '★' : '<i>★</i>')).join('')}</span>`;
 const MODE_ICON = { race: '⏱', tricks: '🤸', avalanche: '🏔' };
@@ -70,10 +76,20 @@ export class UI {
     $('#btnRespawn').addEventListener('touchstart', (e) => { e.preventDefault(); game.action('checkpoint'); }, { passive: false });
     $('#riderName').addEventListener('input', (e) => game.setName(e.target.value));
     this.bindSettings();
+    this.bindAccount();
+    this.boardSrc = account.online && account.current ? 'online' : 'local';
+    $('#boardSrc').addEventListener('click', (e) => {
+      const b = e.target.closest('button');
+      if (!b) return;
+      this.boardSrc = b.dataset.src;
+      this.renderBoard(this.boardMode || 'time');
+    });
   }
 
   onGo(id) {
+    if (id === 'account' && !account.current && !account.accounts.length && account.online) return this.openAuth('register');
     if (id === 'back') return this.show(this.backTarget || 'menu');
+    if (id === 'authback') return this.show(this.authReturn || 'menu');
     if (id === 'play') return this.game.startRun(this.game.modeId || 'race');
     this.show(id);
   }
@@ -95,6 +111,7 @@ export class UI {
       this.renderBoard('time');
     }
     if (id === 'settings') this.syncSettings();
+    if (id === 'account') this.renderAccount();
     this.game.onScreen(id);
   }
 
@@ -123,6 +140,7 @@ export class UI {
         <div><small>Sterne</small><b>${starsHtml(this.game.progress.stars(t.id), (t.challenges || []).length)}</b></div>
       </div>`;
     $('#keysHint').style.display = this.game.touchEnabled() ? 'none' : '';
+    this.renderChip();
     $('#menuWallet').innerHTML = `${coin(this.game.progress.coins)} &nbsp;·&nbsp; <span class="stars-inline">★</span> ${this.game.progress.totalStars()}`;
   }
 
@@ -182,6 +200,8 @@ export class UI {
     const g = this.game;
     const pr = g.progress;
     $('#riderName').value = g.playerName;
+    $('#riderName').disabled = !!account.current;
+    $('#riderName').title = account.current ? 'Mit Konto fährst du unter deinem Kontonamen' : '';
     $('#riderWallet').innerHTML = `${coin(pr.coins)} · <span class="stars-inline">★</span> ${pr.totalStars()}`;
     const idxOf = (key, c) => LOOK_OPTIONS[key].colors.indexOf(c);
     const presetMissing = (p) => Object.entries(p.look).filter(([k, c]) => !pr.isOwned(k, c, idxOf(k, c)));
@@ -242,17 +262,215 @@ export class UI {
   renderBoard(mode) {
     const g = this.game;
     const t = g.trackDef;
+    this.boardMode = mode;
     $('#boardTrack').textContent = `Strecke: ${t.name} · Strecke wechseln über die Streckenauswahl`;
     const by = mode === 'race' || mode === 'time' ? 'time' : mode === 'tricks' ? 'score' : 'dist';
-    const key = BOARD_KEY(t.id, mode === 'time' ? 'race' : mode);
-    const list = g.board.list(key, by);
+    const modeId = mode === 'time' ? 'race' : mode;
+    const canOnline = account.online;
+    const src = canOnline ? this.boardSrc : 'local';
+    $('#boardSrc').style.display = canOnline ? '' : 'none';
+    for (const x of $('#boardSrc').children) x.classList.toggle('on', x.dataset.src === src);
     const main = (e) => (by === 'time' ? fmtTime(e.time) : by === 'score' ? e.score.toLocaleString('de-DE') : e.escaped ? 'Entkommen' : `${Math.round(e.dist * 100)} %`);
-    const sub = (e) => (by === 'time' ? `${(e.score || 0).toLocaleString('de-DE')} Pkt.` : by === 'score' ? `${e.coins ?? 0} Münzen` : fmtTime(e.time));
-    $('#boardList').innerHTML = list.length
-      ? list.map((e, i) => `<div class="row-entry"><span class="rk">${i + 1}</span><span class="nm">${e.medal ? `<span class="medal-dot ${e.medal}"></span>` : ''}${esc(e.name || 'Fahrer')}</span>
+    const sub = (e) => (by === 'time' ? `${(e.score || 0).toLocaleString('de-DE')} Pkt.` : by === 'score' ? (e.coins != null ? `${e.coins} Münzen` : fmtTime(e.time)) : fmtTime(e.time));
+    const row = (e, rank) => `<div class="row-entry ${e.me ? 'me' : ''}"><span class="rk">${rank}</span><span class="nm">${e.medal ? `<span class="medal-dot ${e.medal}"></span>` : ''}${esc(e.name || e.nick || 'Fahrer')}</span>
           <span class="v">${main(e)}</span>
-          <span class="v2">${sub(e)}<br>${new Date(e.date).toLocaleDateString('de-DE')}</span></div>`).join('')
-      : `<div class="empty">Noch keine Einträge auf ${esc(t.name)}. Fahr die erste!</div>`;
+          <span class="v2">${sub(e)}<br>${new Date(e.date).toLocaleDateString('de-DE')}</span></div>`;
+    if (src === 'local') {
+      const list = g.board.list(BOARD_KEY(t.id, modeId), by);
+      $('#boardNote').textContent = account.current ? `Deine Fahrten als ${account.current.nick} auf diesem Gerät.` : 'Gespeichert auf diesem Gerät.';
+      $('#boardList').innerHTML = list.length ? list.map((e, i) => row(e, i + 1)).join('') : `<div class="empty">Noch keine Einträge auf ${esc(t.name)}. Fahr die erste!</div>`;
+      return;
+    }
+    $('#boardNote').textContent = account.current ? 'Online-Bestenliste: die beste Fahrt jedes Kontos.' : 'Online-Bestenliste. Melde dich an, um selbst eingetragen zu werden.';
+    $('#boardList').innerHTML = '<div class="empty">Lade Online-Bestenliste …</div>';
+    const ticket = (this.boardTicket = (this.boardTicket || 0) + 1);
+    account.board(t.id, modeId).then((r) => {
+      if (ticket !== this.boardTicket || this.current !== 'board') return;
+      let html = r.entries.length ? r.entries.map((e) => row(e, e.rank)).join('') : `<div class="empty">Noch niemand online auf ${esc(t.name)}. Fahr die erste Zeit!</div>`;
+      if (r.me && r.me.rank > r.entries.length) html += `<div class="board-sep">⋯</div>${row(r.me, r.me.rank)}`;
+      if (r.total) html += `<p class="note">${r.total} Fahrer in dieser Liste</p>`;
+      $('#boardList').innerHTML = html;
+    }).catch((e) => {
+      if (ticket !== this.boardTicket) return;
+      $('#boardList').innerHTML = `<div class="empty">${esc(e.message)}</div>`;
+    });
+  }
+
+  // ---------- Konten ----------
+  renderChip() {
+    const a = account.current;
+    const chip = $('#acctChip');
+    if (!account.serverConfigured && !a) { chip.style.display = 'none'; return; }
+    chip.style.display = '';
+    const sub = a
+      ? account.status === 'expired' ? 'Bitte neu anmelden' : account.online ? (account.status === 'error' ? 'Speichern fehlgeschlagen' : 'Online gespeichert') : 'Offline'
+      : 'Anmelden / Konto erstellen';
+    chip.innerHTML = `<span class="av ${a ? '' : 'guest'}">${a ? esc(a.nick[0].toUpperCase()) : '?'}</span><span><span class="nm">${a ? esc(a.nick) : 'Gast'}</span><small>${sub}</small></span>`;
+  }
+
+  bindAccount() {
+    let tab = 'login';
+    const setTab = (t) => {
+      tab = t;
+      for (const b of $('#authTabs').children) b.classList.toggle('on', b.dataset.tab === t);
+      $('#authSubmit').innerHTML = `<b>${t === 'login' ? 'Anmelden' : 'Konto erstellen'}</b>`;
+      $('#authPw').autocomplete = t === 'login' ? 'current-password' : 'new-password';
+      $('#authPw').placeholder = t === 'login' ? '' : 'mindestens 8 Zeichen';
+      const guest = store_hasGuestProgress();
+      $('#authTakeWrap').classList.toggle('hidden', t !== 'register' || !guest || !!account.current);
+      $('#authErr').textContent = '';
+    };
+    this.setAuthTab = setTab;
+    $('#authTabs').addEventListener('click', (e) => {
+      const b = e.target.closest('button');
+      if (b) { this.game.audio.click(); setTab(b.dataset.tab); }
+    });
+    $('#authForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const nick = $('#authNick').value.trim();
+      const pw = $('#authPw').value;
+      $('#authErr').textContent = '';
+      $('#authSubmit').disabled = true;
+      $('#authSubmit').innerHTML = '<b>Einen Moment …</b>';
+      try {
+        if (tab === 'login') await account.login(nick, pw);
+        else await account.register(nick, pw, $('#authTake').checked && !$('#authTakeWrap').classList.contains('hidden'));
+        $('#authSubmit').innerHTML = '<b>Willkommen!</b>';
+        location.reload();
+      } catch (err) {
+        $('#authSubmit').disabled = false;
+        setTab(tab);
+        $('#authErr').textContent = err.message;
+      }
+    });
+    $('#authGuest').addEventListener('click', async () => {
+      this.game.audio.click();
+      if (account.current) {
+        await account.playAsGuest();
+        location.reload();
+        return;
+      }
+      account.chooseGuest();
+      this.show('menu');
+    });
+    account.onStatus(() => {
+      if (this.current === 'menu') this.renderChip();
+      if (this.current === 'account') this.renderAccountStatus();
+    });
+  }
+
+  // Anmeldebildschirm öffnen. from: Bildschirm für „Zurück“
+  openAuth(t = 'login', nick = '') {
+    this.authReturn = this.current && this.current !== 'auth' ? this.current : 'menu';
+    this.show('auth');
+    this.setAuthTab(t);
+    $('#authNick').value = nick;
+    $('#authPw').value = '';
+    const first = account.needsAuthPrompt();
+    $('#authBack').style.display = first ? 'none' : '';
+    $('#authGuest').style.display = account.current ? 'none' : '';
+    $('#authIntro').style.display = first || !account.accounts.length ? '' : 'none';
+    if (!account.online) $('#authErr').textContent = account.serverConfigured ? 'Der Konto-Server ist gerade nicht erreichbar.' : 'Online-Konten sind auf dieser Seite noch nicht eingerichtet.';
+  }
+
+  renderAccountStatus() {
+    const st = account.status;
+    const a = account.current;
+    const text = !account.serverConfigured ? 'nicht eingerichtet'
+      : !account.online ? 'offline'
+      : !a ? 'Gast'
+      : st === 'saving' ? 'speichert …' : st === 'error' ? 'Speichern fehlgeschlagen' : st === 'expired' ? 'abgemeldet' : 'online gespeichert';
+    $('#acctStatus').innerHTML = `<span class="sync-dot ${!account.online ? 'offline' : st}"></span>${text}`;
+  }
+
+  renderAccount() {
+    const g = this.game;
+    const a = account.current;
+    this.renderAccountStatus();
+    const pr = g.progress;
+    const av = (n, guest) => `<span class="av ${guest ? 'guest' : ''}">${guest ? '?' : esc(n[0].toUpperCase())}</span>`;
+    let html = `<div class="acct-card">${av(a?.nick, !a)}<div><b>${a ? esc(a.nick) : 'Gast'}</b>
+      <small>${coin(pr.coins)} · <span class="stars-inline">★</span> ${pr.totalStars()} · ${a ? (account.online ? 'Fortschritt wird online gespeichert' : 'offline, wird später gespeichert') : 'Fortschritt nur auf diesem Gerät'}</small></div></div>`;
+    if (!account.serverConfigured) {
+      html += '<p class="note">Online-Konten sind auf dieser Seite noch nicht eingerichtet. Du spielst als Gast, dein Fortschritt bleibt auf diesem Gerät.</p>';
+    } else if (!account.online) {
+      html += '<p class="note">Der Konto-Server ist gerade nicht erreichbar. Du kannst trotzdem spielen und zwischen den Konten auf diesem Gerät wechseln.</p>';
+    }
+    if (a && account.status === 'expired') {
+      html += `<div class="acct-actions" style="margin-top:12px"><button class="primary" data-acc="relogin">Neu anmelden</button></div>`;
+    }
+    // Konto wechseln
+    html += '<h3>Konto wechseln</h3><div class="acct-list">';
+    for (const x of account.accounts) {
+      const on = a && x.id === a.id;
+      html += `<div class="acct-row ${on ? 'on' : ''}">${av(x.nick)}<span class="nm">${esc(x.nick)}${on ? ' · aktiv' : ''}</span>
+        ${on ? '' : `<button class="go" data-acc="switch" data-id="${x.id}">Wechseln</button>`}
+        <button class="x" data-acc="forget" data-id="${x.id}" title="Von diesem Gerät entfernen" aria-label="${esc(x.nick)} von diesem Gerät entfernen">✕</button></div>`;
+    }
+    html += `<div class="acct-row ${a ? '' : 'on'}">${av('', true)}<span class="nm">Gast${a ? '' : ' · aktiv'}</span>${a ? '<button data-acc="guest">Wechseln</button>' : ''}</div>`;
+    html += '</div>';
+    if (account.online) {
+      html += `<div class="acct-actions" style="margin-top:10px"><button data-acc="add">+ Anderes Konto anmelden</button><button data-acc="new">Neues Konto erstellen</button></div>`;
+    }
+    if (a && account.online && account.status !== 'expired') {
+      html += `<h3>Einstellungen</h3><div class="acct-actions">
+        <button data-acc="logout">Abmelden</button>
+        <button data-acc="logoutall">Auf allen Geräten abmelden</button>
+        <button data-acc="pw">Passwort ändern</button>
+        <button class="danger" data-acc="del">Konto löschen</button></div>
+        <div class="acct-form" id="formPw"><div class="row2"><input type="password" id="pwOld" placeholder="Altes Passwort" autocomplete="current-password"><input type="password" id="pwNew" placeholder="Neues Passwort (mind. 8 Zeichen)" autocomplete="new-password"><button data-acc="pwgo">Ändern</button></div></div>
+        <div class="acct-form" id="formDel"><p class="note" style="margin:0 0 8px">Das Konto, der Online-Spielstand und alle Online-Bestzeiten werden endgültig gelöscht.</p><div class="row2"><input type="password" id="delPw" placeholder="Passwort zur Bestätigung" autocomplete="current-password"><button data-acc="delgo" style="background:#c0392b">Endgültig löschen</button></div></div>`;
+    }
+    html += '<p class="acct-msg" id="acctMsg"></p>';
+    $('#acctBody').innerHTML = html;
+    const msg = (t, cls = '') => { const el = $('#acctMsg'); el.textContent = t; el.className = `acct-msg ${cls}`; };
+    for (const b of document.querySelectorAll('[data-acc]')) {
+      b.onclick = async () => {
+        g.audio.click();
+        const id = Number(b.dataset.id);
+        try {
+          switch (b.dataset.acc) {
+            case 'switch': msg('Wechsle Konto …'); await account.switchTo(id); location.reload(); break;
+            case 'guest': msg('Wechsle zu Gast …'); await account.playAsGuest(); location.reload(); break;
+            case 'forget': {
+              const x = account.accounts.find((y) => y.id === id);
+              if (!confirm(`${x.nick} von diesem Gerät entfernen? Der Online-Spielstand bleibt erhalten, du kannst dich jederzeit wieder anmelden.`)) return;
+              const wasActive = a && a.id === id;
+              if (wasActive) await account.logout(); else account.forget(id);
+              if (wasActive) location.reload(); else this.renderAccount();
+              break;
+            }
+            case 'add': this.openAuth('login'); break;
+            case 'new': this.openAuth('register'); break;
+            case 'relogin': this.openAuth('login', a.nick); break;
+            case 'logout': msg('Melde ab …'); await account.logout(); location.reload(); break;
+            case 'logoutall':
+              if (!confirm('Auf allen Geräten abmelden (auch auf diesem)?')) return;
+              msg('Melde überall ab …'); await account.logout(true); location.reload(); break;
+            case 'pw': $('#formPw').classList.toggle('open'); $('#formDel').classList.remove('open'); break;
+            case 'del': $('#formDel').classList.toggle('open'); $('#formPw').classList.remove('open'); break;
+            case 'pwgo':
+              await account.changePassword($('#pwOld').value, $('#pwNew').value);
+              $('#formPw').classList.remove('open');
+              msg('Passwort geändert. Andere Geräte wurden abgemeldet.', 'ok');
+              break;
+            case 'delgo':
+              if (!confirm(`Konto ${a.nick} wirklich endgültig löschen?`)) return;
+              await account.deleteAccount($('#delPw').value);
+              location.reload();
+              break;
+          }
+        } catch (err) {
+          msg(err.message, 'err');
+        }
+      };
+    }
+  }
+
+  onlineRank(o) {
+    const el = $('#finOnline');
+    if (!o || this.current !== 'finish') return;
+    el.textContent = `Online-Bestenliste: Platz ${o.rank}${o.improved ? ' · neue persönliche Bestleistung' : ''}`;
   }
 
   // ---------- Einstellungen ----------
@@ -443,6 +661,7 @@ export class UI {
     $('#finStars').innerHTML = (t.challenges || [])
       .map((c, i) => `<div class="chal ${ev.stars[i] ? 'done' : ''} ${ev.newStars.includes(i) ? 'new' : ''}"><span class="st">★</span><span>${esc(c.label)}${ev.newStars.includes(i) ? ' – geschafft!' : ''}</span></div>`)
       .join('');
+    $('#finOnline').textContent = account.current && account.online ? 'Online-Bestenliste wird aktualisiert …' : '';
     $('#finCoins').innerHTML = `<b>+${coin(ev.earned)}</b> &nbsp; ${ev.breakdown.map(([k, v]) => `${esc(k)} ${v}`).join(' · ') || 'Keine Münzen diesmal'} &nbsp;·&nbsp; Kasse: ${coin(this.game.progress.coins)}`;
     this.show('finish');
   }
