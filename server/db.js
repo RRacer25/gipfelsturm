@@ -4,8 +4,8 @@ const SCHEMA = `
 CREATE TABLE IF NOT EXISTS accounts (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   nick TEXT NOT NULL,
-  nick_norm TEXT NOT NULL UNIQUE,
-  nick_key TEXT,
+  nick_norm TEXT NOT NULL UNIQUE,  -- genauer Name (eindeutig, Groß-/Kleinschreibung zählt)
+  nick_key TEXT,                   -- Name klein geschrieben (nur zum bequemen Anmelden)
   pass_hash TEXT NOT NULL,
   created_at INTEGER NOT NULL,
   last_login INTEGER
@@ -39,24 +39,22 @@ CREATE TABLE IF NOT EXISTS scores (
 CREATE INDEX IF NOT EXISTS idx_scores_board ON scores(board)
 `;
 
-import { nameKey } from './util.js';
+import { cleanNick, normalizeNick } from './util.js';
 
-// Ältere Datenbanken bekommen die Spalte nick_key nachträglich (Eindeutigkeit ähnlicher Namen)
+// Umstellung älterer Datenbanken: Eindeutig ist nur der genau gleiche Name.
+// nick_norm = genauer Name, nick_key = klein geschrieben (ohne Eindeutigkeit).
 function migrate() {
   try {
     driver.prepare('SELECT nick_key FROM accounts LIMIT 1').all();
   } catch {
     driver.exec('ALTER TABLE accounts ADD COLUMN nick_key TEXT');
   }
-  const seen = new Set(driver.prepare('SELECT nick_key FROM accounts WHERE nick_key IS NOT NULL').all().map((r) => r.nick_key));
-  for (const r of driver.prepare('SELECT id, nick FROM accounts WHERE nick_key IS NULL ORDER BY id').all()) {
-    let k = nameKey(r.nick);
-    // schon vorhandene, sehr ähnliche Namen behalten ihr Konto (bekommen einen eigenen Schlüssel)
-    if (seen.has(k)) k = `${k}#${r.id}`;
-    seen.add(k);
-    driver.prepare('UPDATE accounts SET nick_key = ? WHERE id = ?').run(k, r.id);
+  driver.exec('DROP INDEX IF EXISTS idx_accounts_key');
+  for (const r of driver.prepare('SELECT id, nick, nick_norm, nick_key FROM accounts').all()) {
+    const exact = cleanNick(r.nick), lower = normalizeNick(r.nick);
+    if (r.nick_norm !== exact || r.nick_key !== lower) driver.prepare('UPDATE accounts SET nick_norm = ?, nick_key = ? WHERE id = ?').run(exact, lower, r.id);
   }
-  driver.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_accounts_key ON accounts(nick_key)');
+  driver.exec('CREATE INDEX IF NOT EXISTS idx_accounts_lower ON accounts(nick_key)');
 }
 
 let driver = null;

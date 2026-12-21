@@ -27,8 +27,8 @@ test('Registrieren, Anmelden, Abmelden', async () => {
   assert.equal(r.data.profile.nick, 'Lena');
   assert.equal(r.data.save.data.coins, 120);
   assert.equal(r.data.save.rev, 1);
-  const dup = await call('/api/register', { nick: 'lena', password: 'schnee1234' });
-  assert.equal(dup.status, 409, 'Name ist ohne Groß-/Kleinschreibung eindeutig');
+  const dup = await call('/api/register', { nick: ' Lena ', password: 'schnee1234' });
+  assert.equal(dup.status, 409, 'genau gleicher Name ist gesperrt');
   const short = await call('/api/register', { nick: 'Max', password: 'kurz' });
   assert.equal(short.status, 400);
   const wrong = await call('/api/login', { nick: 'Lena', password: 'falsch12345' });
@@ -45,23 +45,27 @@ test('Registrieren, Anmelden, Abmelden', async () => {
   assert.equal((await call('/api/me', undefined, r.data.token)).status, 401);
 });
 
-test('Jeder Name nur einmal, auch in ähnlicher Schreibweise', async () => {
-  const r = await call('/api/register', { nick: 'Max 1', password: 'geheim1234' });
-  assert.equal(r.status, 200);
-  for (const n of ['max 1', 'MAX_1', 'Max-1', 'Mäx1', 'Max.1', 'Maxl', 'MaxI', 'max1']) {
-    const d = await call('/api/register', { nick: n, password: 'geheim1234' });
-    assert.equal(d.status, 409, `${n} muss abgelehnt werden`);
+test('Jeder Name nur einmal – nur der genau gleiche Name ist gesperrt', async () => {
+  const a = await call('/api/register', { nick: 'Max 1', password: 'geheim1234' });
+  assert.equal(a.status, 200);
+  for (const n of ['Max 1', ' Max  1 ']) {
+    assert.equal((await call('/api/register', { nick: n, password: 'geheim1234' })).status, 409, `„${n}“ muss abgelehnt werden`);
   }
-  assert.match((await call('/api/register', { nick: 'MaxI', password: 'geheim1234' })).data.error, /Max 1/);
-  const free = await call(`/api/name?nick=${encodeURIComponent('Max 2')}`);
-  assert.deepEqual([free.data.valid, free.data.free], [true, true]);
-  const taken = await call(`/api/name?nick=${encodeURIComponent('max_1')}`);
-  assert.equal(taken.data.free, false);
-  assert.equal((await call(`/api/name?nick=${encodeURIComponent('a.b')}`)).data.valid, false);
-  // Anmelden geht mit dem genauen Namen und mit gleich aussehender Schreibweise
-  assert.equal((await call('/api/login', { nick: 'Max 1', password: 'geheim1234' })).status, 200);
-  assert.equal((await call('/api/login', { nick: 'max-1', password: 'geheim1234' })).status, 200);
-  assert.equal((await call('/api/register', { nick: 'Max 2', password: 'geheim1234' })).status, 200, 'anderer Name ist frei');
+  const b = await call('/api/register', { nick: 'max 1', password: 'anders1234' });
+  assert.equal(b.status, 200, 'andere Groß-/Kleinschreibung ist ein anderer Name');
+  assert.equal((await call('/api/register', { nick: 'Max-1', password: 'geheim1234' })).status, 200);
+  assert.equal((await call(`/api/name?nick=${encodeURIComponent('Max 1')}`)).data.free, false);
+  assert.equal((await call(`/api/name?nick=${encodeURIComponent('MAX 1')}`)).data.free, true);
+  assert.equal((await call(`/api/name?nick=${encodeURIComponent('ab')}`)).data.valid, false);
+  // Anmelden: genauer Name trifft das richtige Konto
+  const la = await call('/api/login', { nick: 'Max 1', password: 'geheim1234' });
+  assert.equal(la.data.profile.id, a.data.profile.id);
+  const lb = await call('/api/login', { nick: 'max 1', password: 'anders1234' });
+  assert.equal(lb.data.profile.id, b.data.profile.id);
+  // ohne Groß-/Kleinschreibung nur, wenn es eindeutig ist
+  assert.equal((await call('/api/login', { nick: 'MAX 1', password: 'geheim1234' })).status, 401, 'mehrdeutig: kein Raten');
+  await call('/api/register', { nick: 'Schneeflocke', password: 'flocke1234' });
+  assert.equal((await call('/api/login', { nick: 'schneeflocke', password: 'flocke1234' })).status, 200, 'eindeutig: bequem anmelden');
 });
 
 test('Spielstand speichern mit Konflikterkennung', async () => {
