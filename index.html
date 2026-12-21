@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#0b1118">
+<title>Gipfelsturm – Ski Downhill</title>
+<meta name="claude:search" content="Gipfelsturm ist ein 3D-Ski-Downhill-Spiel im Browser für PC und iPad. Man fährt eine lange verschneite Bergstrecke mit Wäldern, Felsen, Schanzen und Abkürzungen hinunter, springt über Kicker und zeigt Backflips, Frontflips und 360er-Drehungen. Mit Hauptmenü, Fahrer-Anpassung, Bestenliste, Grafikeinstellungen und Touch-Steuerung. Ein Freeride- und Wintersportspiel im Stil moderner Downhill-Arcade-Spiele.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:ital,wght@0,600;0,700;0,800;1,700;1,800&family=Barlow:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="css/style.css">
+<script type="importmap">{ "imports": { "three": "./vendor/three.module.min.js" } }</script>
+</head>
+<body>
+<canvas id="c"></canvas>
+
+<!-- Ladebildschirm -->
+<section id="loading" class="screen show">
+  <div class="load-box">
+    <h1 class="logo">GIPFEL<span>STURM</span></h1>
+    <p class="tag">Ski Downhill</p>
+    <div class="bar"><i id="loadBar"></i></div>
+    <p id="loadText">Lade …</p>
+  </div>
+</section>
+
+<!-- Hauptmenü -->
+<section id="menu" class="screen">
+  <div class="menu-col">
+    <h1 class="logo">GIPFEL<span>STURM</span></h1>
+    <p class="tag">Ski Downhill</p>
+    <nav class="menu-nav">
+      <button class="primary" data-go="play"><b>Spielen</b><small id="menuPlaySub">Adlerkamm</small></button>
+      <button data-go="tracks"><b>Streckenauswahl</b></button>
+      <button data-go="rider"><b>Charakter</b></button>
+      <button data-go="board"><b>Bestenliste</b></button>
+      <button data-go="settings"><b>Einstellungen</b></button>
+    </nav>
+    <p class="keys-hint" id="keysHint">W beschleunigen · S bremsen · A/D lenken · Leertaste springen · Pfeile für Tricks · R Checkpoint</p>
+  </div>
+  <aside class="track-card" id="menuTrack"></aside>
+</section>
+
+<!-- Streckenauswahl -->
+<section id="tracks" class="screen panel-screen">
+  <div class="panel wide">
+    <header><button class="back" data-go="menu" aria-label="Zurück">‹</button><h2>Streckenauswahl</h2></header>
+    <div id="trackList" class="track-list"></div>
+  </div>
+</section>
+
+<!-- Charakter -->
+<section id="rider" class="screen side-screen">
+  <div class="panel side">
+    <header><button class="back" data-go="menu" aria-label="Zurück">‹</button><h2>Charakter</h2></header>
+    <label class="field"><span>Fahrername</span><input id="riderName" maxlength="16" autocomplete="off" placeholder="Dein Name"></label>
+    <div id="riderPresets" class="presets"></div>
+    <div id="riderOptions"></div>
+  </div>
+</section>
+
+<!-- Bestenliste -->
+<section id="board" class="screen panel-screen">
+  <div class="panel">
+    <header><button class="back" data-go="menu" aria-label="Zurück">‹</button><h2>Bestenliste</h2></header>
+    <div class="tabs" id="boardTabs">
+      <button data-by="time" class="on">Schnellste Zeit</button>
+      <button data-by="score">Meiste Punkte</button>
+    </div>
+    <div id="boardList"></div>
+    <p class="note">Gespeichert auf diesem Gerät.</p>
+  </div>
+</section>
+
+<!-- Einstellungen -->
+<section id="settings" class="screen panel-screen">
+  <div class="panel">
+    <header><button class="back" data-go="back" aria-label="Zurück">‹</button><h2>Einstellungen</h2></header>
+    <div class="set-scroll">
+      <h3>Grafik</h3>
+      <div class="field"><span>Qualität</span><div class="seg" id="setQuality"></div></div>
+      <label class="field"><span>Auflösung <em id="setResVal"></em></span><input type="range" id="setRes" min="0.5" max="1" step="0.05"></label>
+      <label class="field toggle"><span>Schneefall</span><input type="checkbox" id="setSnow"></label>
+      <label class="field toggle"><span>FPS anzeigen</span><input type="checkbox" id="setFps"></label>
+      <h3>Kamera</h3>
+      <label class="field toggle"><span>Kamera-Wackeln</span><input type="checkbox" id="setShake"></label>
+      <label class="field"><span>Kamera-Abstand</span><input type="range" id="setCamDist" min="0.7" max="1.5" step="0.05"></label>
+      <h3>Ton</h3>
+      <label class="field"><span>Gesamt</span><input type="range" id="setMaster" min="0" max="1" step="0.05"></label>
+      <label class="field"><span>Musik</span><input type="range" id="setMusic" min="0" max="1" step="0.05"></label>
+      <label class="field"><span>Effekte</span><input type="range" id="setSfx" min="0" max="1" step="0.05"></label>
+      <h3>Steuerung</h3>
+      <div class="field"><span>Touch-Steuerung</span><div class="seg" id="setTouch"></div></div>
+      <div class="keys">
+        <div><kbd>W</kbd> Beschleunigen / Hocke</div><div><kbd>S</kbd> Bremsen</div>
+        <div><kbd>A</kbd><kbd>D</kbd> Lenken</div><div><kbd>Leertaste</kbd> Halten und loslassen: Sprung</div>
+        <div><kbd>↑</kbd><kbd>↓</kbd> Frontflip / Backflip</div><div><kbd>←</kbd><kbd>→</kbd> Drehung</div>
+        <div><kbd>R</kbd> Letzter Checkpoint</div><div><kbd>Esc</kbd> Pause</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- HUD -->
+<section id="hud" class="screen">
+  <div class="hud-top">
+    <div class="hud-time"><b id="hudTime">0:00.00</b><small id="hudCp">Checkpoint –</small></div>
+    <div class="hud-progress"><div class="track" id="hudTrack"><i id="hudFill"></i><span id="hudDot"></span></div></div>
+    <div class="hud-score"><b id="hudScore">0</b><small id="hudCombo">Punkte</small></div>
+    <button id="btnPause" class="hud-btn" aria-label="Pause">❚❚</button>
+  </div>
+  <div id="trickPop" class="trick-pop"></div>
+  <div id="toast" class="toast"></div>
+  <div id="countdown" class="countdown"></div>
+  <div class="hud-speed"><svg viewBox="0 0 120 70"><path d="M10 64 A50 50 0 0 1 110 64" class="arc-bg"/><path id="speedArc" d="M10 64 A50 50 0 0 1 110 64" class="arc"/></svg><b id="hudSpeed">0</b><small>km/h</small></div>
+  <div id="fps" class="fps"></div>
+</section>
+
+<!-- Touch-Steuerung -->
+<section id="touch" class="screen">
+  <div id="stickZone"></div>
+  <div id="stick"><div id="knob"></div></div>
+  <div class="touch-right">
+    <div class="trick-pad">
+      <button id="btnFront" aria-label="Frontflip">↻<small>Front</small></button>
+      <button id="btnSpinL" aria-label="Drehung links">⟲<small>Links</small></button>
+      <button id="btnSpinR" aria-label="Drehung rechts">⟳<small>Rechts</small></button>
+      <button id="btnBack" aria-label="Backflip">↺<small>Back</small></button>
+    </div>
+    <div class="main-pad">
+      <button id="btnTuck" aria-label="Hocke">Hocke</button>
+      <button id="btnBrake" aria-label="Bremsen">Bremse</button>
+      <button id="btnJump" aria-label="Springen">Sprung</button>
+    </div>
+  </div>
+  <button id="btnRespawn" class="hud-btn respawn" aria-label="Zum Checkpoint">↶</button>
+</section>
+
+<!-- Pause -->
+<section id="pause" class="screen panel-screen">
+  <div class="panel small">
+    <h2>Pause</h2>
+    <nav class="menu-nav">
+      <button class="primary" data-act="resume"><b>Weiter</b></button>
+      <button data-act="checkpoint"><b>Zum Checkpoint</b></button>
+      <button data-act="restart"><b>Neu starten</b></button>
+      <button data-go="settings"><b>Einstellungen</b></button>
+      <button data-act="quit"><b>Hauptmenü</b></button>
+    </nav>
+  </div>
+</section>
+
+<!-- Ziel -->
+<section id="finish" class="screen panel-screen">
+  <div class="panel">
+    <p class="eyebrow" id="finTrack">Adlerkamm</p>
+    <h2 id="finTitle">Im Ziel!</h2>
+    <div class="fin-grid">
+      <div><small>Zeit</small><b id="finTime">0:00.00</b></div>
+      <div><small>Punkte</small><b id="finScore">0</b></div>
+      <div><small>Höchsttempo</small><b id="finSpeed">0 km/h</b></div>
+      <div><small>Stürze</small><b id="finCrashes">0</b></div>
+    </div>
+    <p id="finBest" class="fin-best"></p>
+    <p id="finTrick" class="note"></p>
+    <nav class="menu-nav row">
+      <button class="primary" data-act="restart"><b>Nochmal</b></button>
+      <button data-act="quit"><b>Hauptmenü</b></button>
+    </nav>
+  </div>
+</section>
+
+<div id="rotate"><div><b>Bitte Gerät drehen</b><span>Gipfelsturm spielt man im Querformat.</span></div></div>
+
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

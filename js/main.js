@@ -1,0 +1,550 @@
+// Gipfelsturm – Einstieg und Spielablauf (Menü, Countdown, Fahrt, Checkpoints, Ziel).
+
+import * as THREE from 'three';
+import { World } from './world/world.js';
+import { TerrainRenderer } from './world/terrain.js';
+import { Scenery } from './world/scenery.js';
+import { SkierModel, DEFAULT_LOOK } from './player/skier-model.js';
+import { Skier } from './player/skier.js';
+import { ChaseCamera, MenuCamera, ShowcaseCamera } from './game/camera.js';
+import { SnowSpray, Snowfall } from './game/particles.js';
+import { AudioEngine } from './core/audio.js';
+import { Input, TouchControls } from './core/input.js';
+import { defaultSettings, resolveQuality, isTouchDevice } from './core/settings.js';
+import { store, LocalLeaderboard } from './core/storage.js';
+import { TRACKS, trackById } from './tracks/index.js';
+import { UI, fmtTime } from './ui/ui.js';
+
+const QUALITY_LABEL = { perfect: 'Perfekt!', clean: 'Sauber', sketchy: 'Wackelig' };
+
+class Game {
+  constructor() {
+    this.tracks = TRACKS;
+    this.settings = { ...defaultSettings(), ...store.get('settings', {}) };
+    this.look = { ...DEFAULT_LOOK, ...store.get('look', {}) };
+    this.playerName = store.get('name', '');
+    this.board = new LocalLeaderboard();
+    this.trackDef = trackById(store.get('track', TRACKS[0].id));
+    this.mode = 'loading';
+    this.audio = new AudioEngine();
+    this.audio.setVolumes({ master: this.settings.master, music: this.settings.music, sfx: this.settings.sfx });
+    this.input = new Input();
+    this.clock = new THREE.Clock();
+    this.fps = { frames: 0, t: 0, value: 0 };
+    this.race = null;
+  }
+
+  async init() {
+    this.ui = new UI(this);
+    this.setupRenderer();
+    this.touch = new TouchControls(document.getElementById('touch'), this.input);
+    this.input.on('respawn', () => this.action('checkpoint'));
+    this.input.on('pause', () => this.action(this.mode === 'paused' ? 'resume' : 'pause'));
+    // Ton erst nach einer Nutzeraktion erlaubt
+    const unlock = () => {
+      this.audio.unlock();
+      if (this.mode === 'menu' || this.mode === 'rider') this.audio.setMusic(this.settings.menuMusic);
+    };
+    addEventListener('pointerdown', unlock);
+    addEventListener('keydown', unlock);
+    addEventListener('resize', () => this.resize());
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden && this.mode === 'play') this.action('pause');
+    });
+    await this.loadTrack(this.trackDef);
+    this.ui.show('menu');
+    this.loop();
+  }
+
+  setupRenderer() {
+    const q = resolveQuality(this.settings);
+    const canvas = document.getElementById('c');
+    const r = new THREE.WebGLRenderer({ canvas, antialias: q.antialias, powerPreference: 'high-performance', stencil: false });
+    r.outputColorSpace = THREE.SRGBColorSpace;
+    r.toneMapping = THREE.ACESFilmicToneMapping;
+    r.toneMappingExposure = 1.0;
+    r.shadowMap.type = q.shadowSize >= 2048 ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
+    this.renderer = r;
+    this.camera = new THREE.PerspectiveCamera(64, innerWidth / innerHeight, 0.25, 6000);
+    this.resize();
+  }
+
+  resize() {
+    const q = resolveQuality(this.settings);
+    const pr = Math.min(devicePixelRatio || 1, q.pixelRatio) * this.settings.resolution * (this.dynScale || 1);
+    this.renderer.setPixelRatio(pr);
+    this.renderer.setSize(innerWidth, innerHeight, false);
+    this.camera.aspect = innerWidth / innerHeight;
+    this.camera.updateProjectionMatrix();
+    const h = innerHeight * pr;
+    this.spray?.setViewport(h);
+    this.snowfall?.setViewport(h);
+  }
+
+  touchEnabled() {
+    const t = this.settings.touchControls;
+    return t === 'an' || (t === 'auto' && isTouchDevice());
+  }
+
+  // ---------- Laden ----------
+  async loadTrack(def) {
+    this.mode = 'loading';
+    this.ui.show('loading');
+    this.ui.setHud(false);
+    this.trackDef = def;
+    this.world = new World(def);
+    await this.world.build((p, text) => this.ui.progress(p * 0.8, text));
+    await this.buildView();
+    this.mode = 'menu';
+  }
+
+  async buildView() {
+    this.ui.progress(0.82, 'Wald wird gepflanzt');
+    await frame();
+    const q = resolveQuality(this.settings);
+    this.quality = q;
+    const scene = new THREE.Scene();
+    this.scene = scene;
+    this.terrain = new TerrainRenderer(this.world, scene, q);
+    // Kollisionen neu aufbauen (Bäume hängen von der Grafikstufe ab)
+    this.world.colliders.map.clear();
+    this.world.colliders.list.length = 0;
+    this.reAddObstacles();
+    this.scenery = new Scenery(this.world, scene, q);
+    this.scenery.build();
+    this.ui.progress(0.9, 'Fahrer macht sich bereit');
+    await frame();
+    this.model = new SkierModel(this.look);
+    this.model.root.traverse((o) => { if (o.isMesh) o.castShadow = q.shadows; });
+    scene.add(this.model.root);
+    this.skier = new Skier(this.world, this.model, this.skierHooks());
+    this.spray = new SnowSpray(scene, Math.round(900 * q.particles));
+    this.spray.density = q.particles;
+    this.snowfall = q.snowfall ? new Snowfall(scene, q.snowfall) : null;
+    this.chase = new ChaseCamera(this.camera, this.world);
+    this.chase.shakeEnabled = this.settings.cameraShake;
+    this.applyCamDistance();
+    this.menuCam = new MenuCamera(this.camera, this.world);
+    this.showcase = new ShowcaseCamera(this.camera);
+    this.placeAtStart();
+    this.camera.far = q.viewDist * 1.05 + 5000;
+    this.camera.updateProjectionMatrix();
+    this.resize();
+    this.renderer.shadowMap.enabled = q.shadows;
+    // Gelände um den Start vorab erzeugen
+    const s = this.world.start;
+    const camP = new THREE.Vector3(s.x, s.y, s.z);
+    let n = 0;
+    while (this.terrain.update(camP, 12) > 0) {
+      n++;
+      if (n % 4 === 0) { this.ui.progress(0.9 + Math.min(0.08, n * 0.002), 'Gelände wird gerendert'); await frame(); }
+    }
+    this.ui.buildProgress(this.world.checkpoints, this.world.finish.progress);
+    this.renderer.compile(scene, this.camera);
+    this.ui.progress(1, 'Fertig');
+    await frame();
+  }
+
+  reAddObstacles() {
+    const w = this.world;
+    for (const o of w.track.obstacles || []) {
+      const p = w.pathById[o.path];
+      const a = p.at(w.findS(p, o.near), {});
+      const x = a.x + a.tz * o.lateral, z = a.z - a.tx * o.lateral;
+      w.colliders.add({ x, z, r: o.r * 0.85, h: o.r * 1.4, type: 'rock', big: true, scale: o.r });
+    }
+  }
+
+  applyCamDistance() {
+    const k = this.settings.cameraDistance;
+    this.chase.distance = 6.2 * k;
+    this.chase.height = 2.3 * (0.6 + 0.4 * k);
+  }
+
+  placeAtStart() {
+    const s = this.world.start;
+    this.skier.placeAt(s.x, s.z, Math.atan2(s.tx, s.tz), 0);
+    this.skier.state = 'ready';
+    this.skier.animate(0.016, this.input.controls);
+  }
+
+  // ---------- Bildschirme ----------
+  onScreen(id) {
+    if (id === 'menu' || id === 'tracks' || id === 'board' || (id === 'settings' && this.mode !== 'paused')) {
+      if (this.mode !== 'loading') this.mode = 'menu';
+      this.ui.setHud(false);
+      this.audio.setMusic(this.settings.menuMusic);
+      this.audio.silenceRide();
+    }
+    if (id === 'rider') {
+      this.mode = 'rider';
+      this.placeAtStart();
+    }
+  }
+
+  selectTrack(id) {
+    const def = trackById(id);
+    store.set('track', def.id);
+    if (def.id === this.trackDef.id) return;
+    this.loadTrack(def).then(() => this.ui.show('menu'));
+  }
+
+  setLook(l) {
+    this.look = { ...this.look, ...l };
+    store.set('look', this.look);
+    this.model.setLook(this.look);
+  }
+
+  setName(n) {
+    this.playerName = n.trim().slice(0, 16);
+    store.set('name', this.playerName);
+  }
+
+  updateSettings(patch, live = false) {
+    const before = { ...this.settings };
+    Object.assign(this.settings, patch);
+    if (!live) store.set('settings', this.settings);
+    this.audio.setVolumes({ master: this.settings.master, music: this.settings.music, sfx: this.settings.sfx });
+    if (this.chase) {
+      this.chase.shakeEnabled = this.settings.cameraShake;
+      this.applyCamDistance();
+    }
+    if (patch.resolution !== undefined) this.resize();
+    const rebuild = (patch.quality && patch.quality !== before.quality) || (patch.snowfall !== undefined && patch.snowfall !== before.snowfall);
+    if (rebuild && !live) {
+      const back = this.ui.current;
+      const wasPaused = this.mode === 'paused';
+      const saved = wasPaused ? this.snapshotRun() : null;
+      this.ui.show('loading');
+      this.buildView().then(() => {
+        this.resize();
+        if (saved) { this.restoreRun(saved); this.mode = 'paused'; }
+        this.ui.show(back);
+      });
+    }
+  }
+
+  snapshotRun() {
+    return { race: this.race, pos: this.skier.pos.clone(), vel: this.skier.vel.clone(), heading: this.skier.heading, score: this.skier.tricks.score };
+  }
+
+  restoreRun(s) {
+    this.race = s.race;
+    this.skier.placeAt(s.pos.x, s.pos.z, s.heading, s.vel.length());
+    this.skier.state = 'ride';
+    this.skier.tricks.score = s.score;
+    this.chase.snap(this.skier);
+  }
+
+  // ---------- Fahrt ----------
+  startRun() {
+    this.audio.unlock();
+    this.audio.setMusic(false);
+    this.ui.show(null);
+    this.ui.setHud(true, this.touchEnabled());
+    this.ui.clearTrick();
+    this.ui.hideToast();
+    this.spray.clear();
+    this.placeAtStart();
+    this.skier.tricks.resetRun();
+    this.race = {
+      time: 0, cp: null, done: new Set(), crashes: 0, maxSpeed: 0, bestTrick: null,
+      countdown: 3.2, lastLoc: null, offTimer: 0, crashTimer: 0, finished: false,
+    };
+    this.chase.snap(this.skier);
+    this.mode = 'countdown';
+    this.lastCount = null;
+    if (!this.touchEnabled() && !store.get('seenHelp', false)) {
+      this.ui.toast('Halte W für Tempo', 'Leertaste halten und loslassen springt · Pfeile drehen in der Luft', 4);
+      store.set('seenHelp', true);
+    }
+  }
+
+  action(a) {
+    if (a === 'pause' && (this.mode === 'play' || this.mode === 'countdown')) {
+      this.pausedFrom = this.mode;
+      this.mode = 'paused';
+      this.audio.silenceRide();
+      this.ui.show('pause');
+      this.ui.setHud(true, false);
+    } else if (a === 'resume' && this.mode === 'paused') {
+      this.ui.show(null);
+      this.ui.setHud(true, this.touchEnabled());
+      this.mode = this.pausedFrom || 'play';
+      this.clock.getDelta();
+    } else if (a === 'checkpoint') {
+      if (this.mode === 'paused') this.action('resume');
+      if (this.mode === 'play') this.respawn();
+    } else if (a === 'restart') {
+      this.startRun();
+    } else if (a === 'quit') {
+      this.race = null;
+      this.placeAtStart();
+      this.ui.show('menu');
+    }
+  }
+
+  respawn() {
+    const r = this.race;
+    const w = this.world;
+    const cp = r.cp;
+    const ref = cp || w.start;
+    const p = ref.path || w.pathById.main;
+    const s = cp ? cp.s + 3 : ref.s;
+    const a = p.at(s, {});
+    this.skier.placeAt(a.x, a.z, Math.atan2(a.tx, a.tz), cp ? 9 : 0);
+    this.skier.state = 'ride';
+    this.skier.tricks.combo = 0;
+    r.lastLoc = w.locate(a.x, a.z);
+    r.crashTimer = 0;
+    r.offTimer = 0;
+    this.chase.snap(this.skier);
+    this.spray.clear();
+    this.ui.hideToast();
+    this.ui.clearTrick();
+  }
+
+  skierHooks() {
+    return {
+      onTakeoff: (jumped) => { this.audio.jump(jumped); },
+      onLand: ({ quality, impact, result, small }) => {
+        this.audio.land(impact, quality);
+        if (this.settings.cameraShake) this.chase.kick(Math.min(0.25, impact * 0.012));
+        if (!small || impact > 6) this.burstAtFeet(Math.min(40, 8 + impact * 2));
+        if (result && this.mode === 'play') {
+          const sub = `+${result.points.toLocaleString('de-DE')} · ${QUALITY_LABEL[quality] || ''}${result.mult > 1 ? ` · x${result.mult}` : ''}`;
+          const label = [result.name, ...result.labels.filter((l) => l !== result.name)].join(' · ');
+          this.ui.trick(label, sub, 'good');
+          if (result.points >= 300) this.audio.trick(result.points);
+          if (!this.race.bestTrick || result.points > this.race.bestTrick.points) this.race.bestTrick = { name: result.name, points: result.points };
+        }
+      },
+      onCrash: (reason) => {
+        this.audio.crash();
+        if (this.settings.cameraShake) this.chase.kick(0.3);
+        this.burstAtFeet(50);
+        if (this.race) this.race.crashes++;
+        const tip = this.touchEnabled() ? 'Tippe ↶ für den letzten Checkpoint' : 'R drücken für den letzten Checkpoint';
+        this.ui.trick(reason, 'Gestürzt', 'bad', 2.2);
+        this.ui.toast('Gestürzt', tip, 3.2);
+      },
+      onHit: () => this.audio.hit(),
+    };
+  }
+
+  burstAtFeet(n) {
+    const p = this.skier.pos;
+    const v = this.skier.vel.clone().multiplyScalar(0.25);
+    v.y += 1.5;
+    this.spray.emit(p, v, n, 4, 0.5, 1.1);
+  }
+
+  // ---------- Hauptschleife ----------
+  loop() {
+    const tick = () => {
+      requestAnimationFrame(tick);
+      const dt = Math.min(0.05, this.clock.getDelta());
+      try {
+        this.frame(dt);
+      } catch (e) {
+        console.error(e);
+      }
+    };
+    requestAnimationFrame(tick);
+  }
+
+  frame(dt) {
+    if (this.mode === 'loading') return;
+    const c = this.input.poll();
+    const sk = this.skier;
+    this.fps.frames++;
+    this.fps.t += dt;
+    if (this.fps.t >= 0.5) {
+      this.fps.value = Math.round(this.fps.frames / this.fps.t);
+      this.fps.frames = 0;
+      this.fps.t = 0;
+      this.adaptResolution();
+    }
+
+    if (this.mode === 'menu') {
+      this.menuCam.update(dt);
+      sk.animate(dt, NO_INPUT);
+    } else if (this.mode === 'rider') {
+      sk.animate(dt, NO_INPUT);
+      this.showcase.update(dt, sk.pos);
+    } else if (this.mode === 'countdown') {
+      this.race.countdown -= dt;
+      const n = Math.ceil(this.race.countdown - 0.2);
+      if (n !== this.lastCount) {
+        this.lastCount = n;
+        if (n > 0) { this.ui.countdown(String(n)); this.audio.countdown(false); }
+        else { this.ui.countdown('LOS!'); this.audio.countdown(true); }
+      }
+      sk.update(dt, c);
+      if (this.race.countdown <= 0.2) {
+        this.mode = 'play';
+        sk.state = 'ride';
+        setTimeout(() => this.ui.countdown(''), 700);
+      }
+      this.chase.update(dt, sk);
+    } else if (this.mode === 'play' || this.mode === 'finished') {
+      sk.update(dt, c);
+      if (this.mode === 'play') this.updateRace(dt);
+      this.chase.update(dt, sk);
+      this.emitSpray(dt, c);
+    } else if (this.mode === 'paused') {
+      // nichts bewegen
+    }
+
+    // Welt aktualisieren
+    const cam = this.camera.position;
+    this.terrainTimer = (this.terrainTimer || 0) - dt;
+    if (this.terrainTimer <= 0) {
+      this.terrain.update(cam, 2);
+      this.terrainTimer = 0.2;
+    }
+    if (this.mode !== 'paused') {
+      this.scenery.update(dt, cam, this.mode === 'play' || this.mode === 'finished' || this.mode === 'countdown' ? sk.pos : cam);
+      this.spray.update(dt);
+      this.snowfall?.update(dt, cam);
+    }
+    const riding = this.mode === 'play' || this.mode === 'finished';
+    if (riding) {
+      this.audio.ride({ speed: sk.speed, contact: sk.grounded && sk.state !== 'crash' ? 1 : 0, skid: sk.skid || 0, active: true });
+    }
+    if (this.race && (riding || this.mode === 'countdown')) {
+      const loc = this.race.lastLoc;
+      this.ui.hud({
+        time: this.race.time,
+        cpText: this.race.cp ? `Checkpoint ${this.race.cp.index + 1}/${this.world.checkpoints.length}` : `Checkpoint 0/${this.world.checkpoints.length}`,
+        progress: loc ? loc.progress / this.world.finish.progress : 0,
+        score: sk.tricks.score,
+        combo: sk.tricks.combo > 1 ? sk.tricks.multiplier() : 0,
+        speed: sk.state === 'crash' ? 0 : sk.speed,
+        fps: this.settings.showFps ? this.fps.value : 0,
+        doneCps: this.race.done,
+      });
+      this.ui.setAir(!sk.grounded && sk.state === 'ride');
+      // Trick-Anzeige während des Sprungs
+      if (!sk.grounded && sk.state === 'ride') {
+        const cur = sk.tricks.current();
+        if (cur && cur.name) this.ui.trick(cur.name, `${cur.points.toLocaleString('de-DE')}`, '', 0.25);
+      }
+    }
+    this.ui.tick(dt);
+    this.renderer.render(this.scene, this.camera);
+  }
+
+  // Dynamische Auflösung: bei zu wenig FPS Pixel sparen, bei Reserve wieder hochgehen
+  adaptResolution() {
+    if (this.mode !== 'play' || document.hidden) return;
+    const f = this.fps.value;
+    this.dynScale = this.dynScale || 1;
+    this.slowCount = f < 42 ? (this.slowCount || 0) + 1 : 0;
+    this.fastCount = f > 57 ? (this.fastCount || 0) + 1 : 0;
+    if (this.slowCount >= 4 && this.dynScale > 0.6) {
+      this.dynScale = Math.max(0.6, this.dynScale * 0.85);
+      this.slowCount = 0;
+      this.resize();
+    } else if (this.fastCount >= 10 && this.dynScale < 1) {
+      this.dynScale = Math.min(1, this.dynScale * 1.1);
+      this.fastCount = 0;
+      this.resize();
+    }
+  }
+
+  updateRace(dt) {
+    const r = this.race;
+    const sk = this.skier;
+    const w = this.world;
+    sk.tricks.tick(sk.time);
+    r.time += dt;
+    r.maxSpeed = Math.max(r.maxSpeed, sk.state === 'crash' ? 0 : sk.speed);
+    if (sk.state === 'crash') {
+      r.crashTimer += dt;
+      if (r.crashTimer > 3.4) this.respawn();
+      return;
+    }
+    const prev = r.lastLoc;
+    const loc = w.locate(sk.pos.x, sk.pos.z, prev?.path);
+    r.lastLoc = loc || prev;
+    if (loc && prev && loc.path === prev.path) {
+      // Checkpoints
+      for (const cp of w.checkpoints) {
+        if (cp.path !== loc.path || r.done.has(cp.index)) continue;
+        if (prev.s < cp.s && loc.s >= cp.s && loc.edge < 8) {
+          r.done.add(cp.index);
+          if (!r.cp || cp.progress > r.cp.progress) r.cp = cp;
+          this.audio.checkpoint();
+          this.ui.toast(`Checkpoint ${cp.index + 1}`, fmtTime(r.time), 1.4);
+        }
+      }
+      // Ziel
+      const f = w.finish;
+      if (loc.path === f.path && prev.s < f.s && loc.s >= f.s && loc.edge < 10) this.finishRun();
+    }
+    // Abseits der Strecke
+    const off = !loc || loc.edge > 45;
+    r.offTimer = off ? r.offTimer + dt : 0;
+    if (off && r.offTimer > 1) this.ui.toast('Zurück zur Piste', 'R bringt dich zum letzten Checkpoint', 0.3);
+    if (!loc || loc.edge > 130) {
+      if (r.offTimer > 2) this.respawn();
+    }
+  }
+
+  finishRun() {
+    const r = this.race;
+    this.mode = 'finished';
+    this.skier.state = 'finished';
+    r.finished = true;
+    this.audio.finish();
+    this.ui.countdown('ZIEL');
+    const prevBest = this.board.best(this.trackDef.id);
+    const score = Math.round(this.skier.tricks.score);
+    const rank = this.board.add(this.trackDef.id, { name: this.playerName || 'Fahrer', time: r.time, score });
+    setTimeout(() => {
+      if (this.mode !== 'finished') return;
+      this.ui.countdown('');
+      this.ui.setHud(false);
+      this.audio.silenceRide();
+      this.ui.showFinish({
+        track: this.trackDef.name, time: r.time, score, maxSpeed: r.maxSpeed, crashes: r.crashes,
+        rank, prevBest: prevBest?.time, bestTrick: r.bestTrick,
+      });
+    }, 2200);
+  }
+
+  emitSpray(dt, c) {
+    const sk = this.skier;
+    if (!sk.grounded || sk.state === 'crash') return;
+    const sp = sk.speed;
+    const skid = sk.skid || 0;
+    const tails = sk.skiTails(this.tailsBuf || (this.tailsBuf = []));
+    const piste = this.world.pisteAt(sk.pos.x, sk.pos.z);
+    let rate = 0;
+    if (skid > 2) rate += (skid - 2) * 16;
+    if (piste < 0.5 && sp > 4) rate += sp * 2.5;
+    if (sp > 18) rate += (sp - 18) * 1.2;
+    const n = rate * dt;
+    if (n <= 0) return;
+    const count = Math.floor(n) + (Math.random() < n % 1 ? 1 : 0);
+    if (!count) return;
+    const side = new THREE.Vector3(Math.cos(sk.heading), 0, -Math.sin(sk.heading)).multiplyScalar(c.steer * -2.5);
+    for (const t of tails) {
+      const v = sk.vel.clone().multiplyScalar(0.35).add(side);
+      v.y += 1 + skid * 0.1;
+      this.spray.emit(t, v, Math.ceil(count / 2), 1.6 + skid * 0.1, 0.32, 0.8);
+    }
+  }
+}
+
+const NO_INPUT = { steer: 0, throttle: 0, brake: 0, flip: 0, spin: 0, jumpHeld: false };
+const frame = () => new Promise((r) => requestAnimationFrame(() => r()));
+
+const game = new Game();
+window.__game = game;
+game.init().catch((e) => {
+  console.error(e);
+  const t = document.getElementById('loadText');
+  if (t) t.textContent = 'Fehler beim Laden: ' + e.message;
+});
