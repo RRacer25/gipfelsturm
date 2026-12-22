@@ -20,7 +20,7 @@ export default {
     top: 820,
     grade(z) {
       return (
-        0.235 +
+        0.25 +
         0.05 * Math.sin(z / 260) +
         0.12 * bump(z, 1060, 150) +
         0.17 * bump(z, 2130, 110) -
@@ -90,6 +90,30 @@ export default {
       points: [[-72, 1640, 11], [-72, 1740, 11], [-42, 1830, 11]],
       profile: [{ type: 'rollers', near: [-72, 1690], length: 80, amp: 0.8, wave: 20 }],
     },
+    {
+      // unpräparierter Tiefschnee-Weg durch offenes Gelände
+      id: 'tiefschnee',
+      name: 'Tiefschnee-Hang',
+      difficulty: 'schwarz',
+      offpiste: true,
+      margin: 18,
+      from: [-40, 420],
+      to: [10, 760],
+      points: [[-125, 500, 22], [-150, 610, 26], [-95, 710, 20]],
+      profile: [{ type: 'rollers', near: [-150, 600], length: 90, amp: 1.1, wave: 18 }],
+    },
+    {
+      // versteckte, steile Abkürzung durch die Rinne (schmal, mit natürlichem Sprung)
+      id: 'rinne',
+      name: 'Versteckte Rinne',
+      difficulty: 'schwarz',
+      hidden: true,
+      margin: 8,
+      from: [10, 1950],
+      to: [20, 2400],
+      points: [[22, 2070, 7], [30, 2190, 6], [26, 2300, 7]],
+      profile: [{ type: 'step', near: [30, 2160], offset: 6, drop: 3.4, length: 16 }],
+    },
   ],
 
   ramps: [
@@ -119,7 +143,7 @@ export default {
   hazards: {
     paths: {
       main: {
-        gap: [13, 24], pair: 0.4, triple: 0.25, trees: 0.45, minGap: 5.5,
+        gap: [24, 40], pair: 0.25, triple: 0.08, trees: 0, minGap: 6,
         clear: [
           { near: [262, 1060], before: 45, after: 35 }, // Kurve am Abgrund
         ],
@@ -159,7 +183,7 @@ export default {
     { type: 'deer', path: 'wald', near: [62, 960] },
   ],
 
-  medals: { gold: 156, silver: 175, bronze: 197 },
+  medals: { gold: 145, silver: 162, bronze: 182 },
   challenges: [
     { type: 'clean', label: 'Ohne Sturz ins Ziel' },
     { type: 'trick', value: 1500, label: 'Ein Trick mit über 1.500 Punkten' },
@@ -184,6 +208,6 @@ export default {
   signs: [{ path: 'main', near: [240, 1010], lateral: -5, text: 'ACHTUNG ABGRUND' }],
   fences: [{ path: 'main', from: [215, 975], to: [252, 1140], side: 1 }],
 
-  forest: { density: 1, treeLine: 700 },
+  forest: { density: 0.7, treeLine: 700 },
   lift: { from: [140, 2720], to: [250, 40] },
 };

@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { World } from '../js/world/world.js';
 import track from '../js/tracks/adlerkamm.js';
 import snowpark from '../js/tracks/snowpark.js';
+import freestyle from '../js/tracks/freestyle.js';
 import * as THREE from 'three';
 import { Pickups } from '../js/game/pickups.js';
 import { LiveTrack } from '../js/game/live.js';
@@ -116,6 +117,13 @@ function pilot(pathId, lateral = 0, dodge = true) {
   };
 }
 
+// freie Stelle auf der Hauptpiste (keine Hindernisse in den nächsten 60 m)
+const freeS = (s0) => {
+  while (w.obstacles.some((o) => o.path === w.pathById.main && o.s > s0 - 3 && o.s < s0 + 60)) s0 += 5;
+  return s0;
+};
+const pisteOnly = (fn) => { w.surfaceAt = (x, z, out) => Object.assign(out, { piste: 1, ice: 0, rough: 0 }); try { return fn(); } finally { delete w.surfaceAt; } };
+
 console.log('\nWelt');
 await test('alle Pisten führen bergab', () => {
   for (const p of w.paths) {
@@ -131,7 +139,7 @@ await test('Abzweige schließen an die Hauptpiste an', () => {
 });
 await test('Hindernisse auf der Strecke verteilt, Sprünge und Tore frei', () => {
   const onMain = w.obstacles.filter((o) => o.path === w.pathById.main);
-  assert.ok(onMain.length > 80, `nur ${onMain.length} Hindernisse`);
+  assert.ok(onMain.length > 40, `nur ${onMain.length} Hindernisse`);
   for (const o of w.obstacles) {
     for (const r of w.ramps) if (r.path === o.path.id) assert.ok(o.s < r.s - 40 || o.s > r.s + r.length + 30, `Hindernis an Rampe bei s=${o.s.toFixed(0)}`);
     for (const c of w.checkpoints) if (c.path === o.path) assert.ok(Math.abs(o.s - c.s) > 10, 'Hindernis im Tor');
@@ -168,9 +176,9 @@ await test('Kurvenfahren erzeugt kein Tempo aus dem Nichts', () => {
   assert.ok(withTurn <= flat[0] + 0.5, `Kurve ${withTurn.toFixed(1)} vs geradeaus ${flat[0].toFixed(1)}`);
 });
 await test('Bremsen stoppt aus 80 km/h in unter 8 s', () => {
-  place('main', 300, 0, 22);
+  place('main', freeS(300), 0, 22);
   let t = 0;
-  while (sk.speed > 0.5 && t < 20) { simulate(0.1, () => ({ brake: 1 })); t += 0.1; }
+  pisteOnly(() => { while (sk.speed > 0.5 && t < 20) { simulate(0.1, () => ({ brake: 1 })); t += 0.1; } });
   assert.ok(t < 8, `${t.toFixed(1)} s`);
 });
 await test('Absprung mit Leertaste hebt ab', () => {
@@ -210,7 +218,7 @@ function fullRun(route, pickups = null, boost = false) {
 }
 
 const runTimes = {};
-for (const [route, label] of [[[], 'Hauptpiste'], [['wald'], 'Waldtrail'], [['umfahrung'], 'Umfahrung']]) {
+for (const [route, label] of [[[], 'Hauptpiste'], [['wald'], 'Waldtrail'], [['umfahrung'], 'Umfahrung'], [['tiefschnee'], 'Tiefschnee'], [['rinne'], 'Rinne']]) {
   await test(`komplette Abfahrt über ${label} ohne Sturz`, () => {
     runTimes[label] = fullRun(route).time;
   });
@@ -318,8 +326,9 @@ await test('Über einen Felsen springen ist kein Sturz', () => {
   });
 });
 await test('Tiefschnee bremst stärker als die Piste, Eis rutscht weiter', () => {
+  const s0 = freeS(400);
   const run = (surf) => {
-    place('main', 400, 0, 18);
+    place('main', s0, 0, 18);
     w.surfaceAt = (x, z, out) => Object.assign(out, surf);
     simulate(3, () => ({ brake: surf.brake || 0 }));
     delete w.surfaceAt;
@@ -333,10 +342,11 @@ await test('Tiefschnee bremst stärker als die Piste, Eis rutscht weiter', () =>
   assert.ok(brakeI > brakeP + 1, `Eis ${brakeI.toFixed(1)} vs Piste ${brakeP.toFixed(1)} beim Bremsen`);
 });
 await test('Carven hält Tempo, Querstellen bremst', () => {
-  place('main', 400, 0, 15);
+  const s0 = freeS(400);
+  place('main', s0, 0, 15);
   simulate(1.2, () => ({ spin: 1 }));
   const skid = sk.speed;
-  place('main', 400, 0, 15);
+  place('main', s0, 0, 15);
   simulate(1.2, (t) => ({ steer: t < 0.6 ? 0.5 : -0.5 }));
   const carve = sk.speed;
   assert.ok(skid < carve - 3, `quer ${skid.toFixed(1)} vs carven ${carve.toFixed(1)}`);
@@ -535,6 +545,44 @@ await test('Rail verfehlen ist möglich (seitlich daneben)', () => {
   let grinded = false;
   simulate(3, () => { if (sk.grind) grinded = true; return {}; });
   assert.ok(!grinded, 'trotz 1,2 m Abstand aufs Rail gezogen');
+});
+console.log('\nFreestyle-Park');
+w = new World(freestyle);
+await w.build(() => {});
+sk = new Skier(w, new SkierModel(), hooks);
+for (const [route, label] of [[[], 'Freestyle'], [['jib'], 'Jib-Linie']]) {
+  await test(`komplette Abfahrt über ${label} ohne Sturz`, () => {
+    runTimes[label] = fullRun(route).time;
+  });
+}
+await test('Halfpipe hat Wände, Steilkurve ist geneigt', () => {
+  const p = w.pathById.main, a = p.at(w.findS(p, [30, 1060]), {});
+  const wall = w.surface(a.x + a.tz * 13.5, a.z - a.tx * 13.5) - a.y;
+  assert.ok(wall > 2.5, `Wand nur ${wall.toFixed(1)} m`);
+  const b = p.at(w.findS(p, [-38, 600]), {});
+  const d = w.surface(b.x - b.tz * 20, b.z + b.tx * 20) - w.surface(b.x + b.tz * 20, b.z - b.tx * 20);
+  assert.ok(Math.abs(d) > 6, `Steilkurve nur ${d.toFixed(1)} m Höhenunterschied`);
+});
+await test('Gebogenes Rail und Regenbogen: Grind läuft über alle Stücke', () => {
+  const firsts = w.rails.filter((r) => !r.chained && r.next);
+  assert.ok(firsts.length >= 4);
+  for (const r of firsts) {
+    let n = 0, total = 0;
+    for (let x = r; x; x = x.next) { n++; total += x.len; }
+    sk.placeAt(r.x0 - r.dx * 10, r.z0 - r.dz * 10, Math.atan2(r.dx, r.dz), 8);
+    sk.state = 'ride'; sk.invulnerable = 0; events.length = 0;
+    let maxT = 0;
+    simulate(5, () => {
+      if (sk.grind) { maxT = Math.max(maxT, sk.grind.total || 0); return { steer: Math.max(-1, Math.min(1, -(sk.grind.bal * 2.2 + sk.grind.balV * 0.7))) }; }
+      const proj = (sk.pos.x - r.x0) * r.dx + (sk.pos.z - r.z0) * r.dz;
+      const want = Math.atan2(r.x0 + r.dx * (proj + 6) - sk.pos.x, r.z0 + r.dz * (proj + 6) - sk.pos.z);
+      const err = Math.atan2(Math.sin(want - sk.heading), Math.cos(want - sk.heading));
+      return { steer: Math.max(-1, Math.min(1, -err * 3)) };
+    });
+    const g = events.find((e) => e.type === 'grind' && e.res);
+    assert.ok(g, `kein Grind auf ${r.style} @${r.s0.toFixed(0)} (${events.map((e) => e.type).join(',')})`);
+    assert.ok(maxT > total * 0.6, `nur ${maxT.toFixed(1)} von ${total.toFixed(1)} m gegrindet`);
+  }
 });
 console.log('  Autopilot-Zeiten:', Object.entries(runTimes).map(([k, v]) => `${k} ${v.toFixed(1)} s`).join(', '));
 

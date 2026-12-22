@@ -2,6 +2,7 @@
 
 import * as THREE from 'three';
 import { Noise2D, mulberry32, clamp, smoothstep, lerp } from './noise.js';
+import { rampProfile, rampTaper } from './world.js';
 
 const TILE = 160; // Kachelgröße für instanzierte Bäume
 
@@ -25,10 +26,12 @@ export class Scenery {
     this.buildRocks();
     this.buildRamps();
     this.buildRails();
+    this.buildTunnels();
     this.buildMarkers();
     this.buildGates();
     this.buildFences();
     this.buildSigns();
+    this.buildProps();
     this.buildLift();
   }
 
@@ -409,6 +412,44 @@ export class Scenery {
     });
   }
 
+  // ---------- Schneetunnel ----------
+  buildTunnels() {
+    const w = this.world;
+    if (!w.tunnels?.length) return;
+    const snow = new THREE.MeshLambertMaterial({ color: '#eef3f8', side: THREE.DoubleSide });
+    const rim = new THREE.MeshLambertMaterial({ color: '#2b6cff' });
+    for (const t of w.tunnels) {
+      const segs = 14, pos = [], idx = [];
+      t.pts.forEach((p, i) => {
+        for (let k = 0; k <= segs; k++) {
+          const a = (k / segs) * Math.PI; // Bogen von rechts über oben nach links
+          const lx = Math.cos(a) * t.R, ly = Math.sin(a) * t.R * 0.85;
+          pos.push(p.x + p.tz * lx, p.y + ly - 0.2, p.z - p.tx * lx);
+        }
+        if (i > 0) {
+          const b0 = (i - 1) * (segs + 1), b1 = i * (segs + 1);
+          for (let k = 0; k < segs; k++) idx.push(b0 + k, b1 + k, b0 + k + 1, b0 + k + 1, b1 + k, b1 + k + 1);
+        }
+      });
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      geo.setIndex(idx);
+      geo.computeVertexNormals();
+      const m = new THREE.Mesh(geo, snow);
+      m.castShadow = this.quality.shadows;
+      m.receiveShadow = true;
+      this.group.add(m);
+      // farbige Einfassung an beiden Enden
+      for (const p of [t.pts[0], t.pts[t.pts.length - 1]]) {
+        const ring = new THREE.Mesh(new THREE.TorusGeometry(t.R, 0.22, 6, 20, Math.PI), rim);
+        ring.scale.y = 0.85;
+        ring.position.set(p.x, p.y - 0.2, p.z);
+        ring.rotation.y = Math.atan2(p.tx, p.tz);
+        this.group.add(ring);
+      }
+    }
+  }
+
   // ---------- Rails und Boxen ----------
   buildRails() {
     const w = this.world;
@@ -445,7 +486,12 @@ export class Scenery {
           grp.add(p);
         }
       }
-      // Einstiegsrampe
+      // Einstiegsrampe (nur am ersten Stück eines verketteten Rails)
+      if (r.chained) {
+        grp.traverse((o) => { if (o.isMesh) { o.castShadow = this.quality.shadows; o.receiveShadow = true; } });
+        this.group.add(grp);
+        continue;
+      }
       const wedgeLen = 1.6;
       const sx = r.x0 - r.dx * wedgeLen, sz = r.z0 - r.dz * wedgeLen;
       const g0 = w.surface(sx, sz);
@@ -466,55 +512,56 @@ export class Scenery {
       const nu = 18, nw = 4;
       const pos = [], col = [], idx = [];
       const wood = r.style === 'wood';
+      const nuT = Math.max(18, Math.ceil(r.total * 1.5));
       const top = (u, v) => {
         const x = r.ox + r.tx * u + r.nx * v;
         const z = r.oz + r.tz * u + r.nz * v;
         const g = w.gridHeight(x, z);
-        const R = r.R;
-        return [x, g + (R - Math.sqrt(R * R - u * u)) + 0.02, z, g];
+        return [x, g + rampProfile(r, u) * rampTaper(r, v) + 0.02, z, g];
       };
       // Oberseite
-      for (let a = 0; a <= nu; a++) {
-        const u = (a / nu) * r.length;
-        for (let b = 0; b <= nw; b++) {
-          const v = (b / nw - 0.5) * r.width;
+      const nwT = r.taper ? 12 : nw;
+      const uAt = (a) => Math.min(r.total, (a / nuT) * r.total);
+      for (let a = 0; a <= nuT; a++) {
+        const u = uAt(a);
+        for (let b = 0; b <= nwT; b++) {
+          const v = (b / nwT - 0.5) * r.width;
           const [x, y, z] = top(u, v);
           pos.push(x, y, z);
-          const lip = a === nu ? 1 : 0;
-          const shade = 0.93 + 0.05 * (a / nu);
+          const lip = Math.abs(u - r.length) < r.total / nuT * 0.5 ? 1 : 0;
+          const shade = 0.93 + 0.05 * Math.min(1, u / r.length);
           if (lip) col.push(0.95, 0.35, 0.12);
           else col.push(shade * 0.96, shade * 0.98, shade);
         }
       }
-      for (let a = 0; a < nu; a++) {
-        for (let b = 0; b < nw; b++) {
-          const p0 = a * (nw + 1) + b, p1 = p0 + 1, p2 = p0 + nw + 1, p3 = p2 + 1;
+      for (let a = 0; a < nuT; a++) {
+        for (let b = 0; b < nwT; b++) {
+          const p0 = a * (nwT + 1) + b, p1 = p0 + 1, p2 = p0 + nwT + 1, p3 = p2 + 1;
           idx.push(p0, p2, p1, p1, p2, p3);
         }
       }
       // Seitenwände und Absprungkante
       const side = (v) => {
         const base = pos.length / 3;
-        for (let a = 0; a <= nu; a++) {
-          const u = (a / nu) * r.length;
+        for (let a = 0; a <= nuT; a++) {
+          const u = uAt(a);
           const [x, y, z, g] = top(u, v);
           pos.push(x, y, z, x, g - 0.4, z);
           const c = wood ? [0.45, 0.31, 0.2] : [0.82, 0.86, 0.93];
           const stripe = wood && a % 2 ? 0.85 : 1;
           col.push(c[0] * stripe, c[1] * stripe, c[2] * stripe, c[0] * 0.7, c[1] * 0.7, c[2] * 0.75);
         }
-        for (let a = 0; a < nu; a++) {
+        for (let a = 0; a < nuT; a++) {
           const p0 = base + a * 2;
           idx.push(p0, p0 + 1, p0 + 2, p0 + 1, p0 + 3, p0 + 2);
           idx.push(p0, p0 + 2, p0 + 1, p0 + 1, p0 + 2, p0 + 3);
         }
       };
-      side(-r.width / 2);
-      side(r.width / 2);
+      if (!r.taper) { side(-r.width / 2); side(r.width / 2); }
       const back = pos.length / 3;
       for (let b = 0; b <= nw; b++) {
         const v = (b / nw - 0.5) * r.width;
-        const [x, y, z, g] = top(r.length, v);
+        const [x, y, z, g] = top(r.deck ? r.total : r.length, v);
         pos.push(x, y, z, x, g - 0.4, z);
         const c = wood ? [0.4, 0.28, 0.18] : [0.78, 0.83, 0.92];
         col.push(...c, c[0] * 0.7, c[1] * 0.7, c[2] * 0.75);
@@ -549,6 +596,7 @@ export class Scenery {
     const geo = new THREE.CylinderGeometry(0.05, 0.05, 1.6, 5);
     geo.translate(0, 0.8, 0);
     for (const p of w.paths) {
+      if (p.def.hidden || p.def.offpiste) continue; // versteckte und freie Wege sind nicht markiert
       const list = [];
       const every = p.parent ? 30 : 45;
       for (let s = 20; s < p.length - 10; s += every) {
@@ -690,6 +738,128 @@ export class Scenery {
       grp.position.set(x, y, z);
       grp.rotation.y = Math.atan2(-a.tx, -a.tz);
       this.group.add(grp);
+    }
+  }
+
+  // ---------- Pistenausstattung: Schneekanonen (aus), Sicherheitsnetze in Kurven, Warnschilder vor Sprüngen, Hütte ----------
+  // Alles steht am Pistenrand oder daneben, nie mitten auf der Fahrfläche.
+  buildProps() {
+    const w = this.world;
+    const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(1, 1, 1), v = new THREE.Vector3();
+    const lam = (c) => new THREE.MeshLambertMaterial({ color: c });
+    const edgePt = (p, s, side, off) => {
+      const a = p.at(s, {});
+      const l = side * (a.w / 2 + off);
+      const x = a.x + a.tz * l, z = a.z - a.tx * l;
+      return { x, z, y: w.gridHeight(x, z), a };
+    };
+    const freeAt = (p, s) => !w.ramps.some((r) => r.path === p.id && s > r.s - 15 && s < r.s + r.total + 25) && !w.rails.some((r) => r.path === p && s > r.s0 - 10 && s < r.s1 + 10);
+    // Schneekanonen: gepolsterter Mast mit Kanone, ausgeschaltet
+    const cannons = [];
+    for (const p of w.paths) {
+      if (p.def.hidden || p.def.offpiste) continue;
+      let side = 1;
+      for (let s = 90; s < p.length - 60; s += p.parent ? 260 : 170) {
+        if (!freeAt(p, s)) continue;
+        cannons.push(edgePt(p, s, side, 2.6));
+        side = -side;
+      }
+    }
+    if (cannons.length) {
+      const mast = new THREE.CylinderGeometry(0.09, 0.11, 4, 6); mast.translate(0, 2, 0);
+      const pad = new THREE.CylinderGeometry(0.32, 0.32, 1.6, 10); pad.translate(0, 0.8, 0);
+      const barrel = new THREE.CylinderGeometry(0.32, 0.42, 1.1, 10); barrel.rotateX(Math.PI / 2 - 0.5); barrel.translate(0, 4.1, 0.35);
+      const parts = [[mast, lam('#6c747e')], [pad, lam('#1d5fd0')], [barrel, lam('#e9edf1')]];
+      for (const [g, m] of parts) {
+        const im = new THREE.InstancedMesh(g, m, cannons.length);
+        cannons.forEach((c, i) => {
+          q.setFromAxisAngle(v.set(0, 1, 0), Math.atan2(-c.a.tx, -c.a.tz) + 0.6);
+          im.setMatrixAt(i, m4.compose(v.set(c.x, c.y - 0.05, c.z), q, sc));
+        });
+        im.castShadow = this.quality.shadows;
+        im.computeBoundingSphere();
+        this.group.add(im);
+      }
+      for (const c of cannons) w.colliders.add({ x: c.x, z: c.z, r: 0.35, h: 4.5, type: 'post' });
+    }
+    // Sicherheitsnetze außen an engen Kurven der Hauptpisten
+    const netMat = new THREE.MeshLambertMaterial({ color: '#ff5a1f', side: THREE.DoubleSide, transparent: true, opacity: 0.8 });
+    const netPos = [];
+    for (const p of w.paths) {
+      if (p.def.hidden || p.def.offpiste) continue;
+      let run = null;
+      const flush = () => {
+        if (run && run.pts.length >= 6) {
+          for (let i = 0; i < run.pts.length - 1; i++) {
+            const a = run.pts[i], b = run.pts[i + 1];
+            netPos.push(a.x, a.y + 0.15, a.z, b.x, b.y + 0.15, b.z, a.x, a.y + 1.5, a.z, b.x, b.y + 0.15, b.z, b.x, b.y + 1.5, b.z, a.x, a.y + 1.5, a.z);
+          }
+        }
+        run = null;
+      };
+      for (let s = 10; s < p.length - 12; s += 3) {
+        const a = p.at(s, {}), b = p.at(s + 10, {});
+        const turn = (b.tx - a.tx) * a.tz - (b.tz - a.tz) * a.tx; // >0: Kurve zur +lateral-Seite
+        if (Math.abs(turn) > 0.075) {
+          const side = -Math.sign(turn); // außen
+          if (!run || run.side !== side) { flush(); run = { side, pts: [] }; }
+          run.pts.push(edgePt(p, s, side, 2.2));
+        } else flush();
+      }
+      flush();
+    }
+    if (netPos.length) {
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(netPos, 3));
+      geo.computeVertexNormals();
+      this.group.add(new THREE.Mesh(geo, netMat));
+    }
+    // Warnschilder vor Stufen und großen Sprüngen
+    const warnTex = textTexture('!', '#ffd400', '#111', 128, 128);
+    const signMat = new THREE.MeshLambertMaterial({ map: warnTex });
+    const poleMat = lam('#444');
+    for (const p of w.paths) {
+      for (const m of p.def.profile || []) {
+        if (m.type !== 'step' || m.drop < 2) continue;
+        const s0 = w.findS(p, m.near) + (m.offset || 0) - 28;
+        if (s0 < 5) continue;
+        const e = edgePt(p, s0, 1, 1.8);
+        const g = new THREE.Group();
+        const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 1.8, 5), poleMat);
+        pole.position.y = 0.9;
+        const tri = new THREE.Mesh(new THREE.CircleGeometry(0.42, 3), signMat);
+        tri.position.y = 1.85;
+        tri.rotation.z = Math.PI / 2;
+        g.add(pole, tri);
+        g.position.set(e.x, e.y, e.z);
+        g.rotation.y = Math.atan2(-e.a.tx, -e.a.tz);
+        this.group.add(g);
+      }
+    }
+    // Berghütte neben der Hauptpiste (etwa auf halber Strecke)
+    const main = w.pathById.main;
+    if (main && !w.track.noHut) {
+      let s = main.length * 0.42;
+      while (!freeAt(main, s) && s < main.length * 0.6) s += 10;
+      const e = edgePt(main, s, 1, 14);
+      const hut = new THREE.Group();
+      const wood = lam('#7a4a2c'), roofM = lam('#f2f5f8'), dark = lam('#2a1d14');
+      const base = new THREE.Mesh(new THREE.BoxGeometry(7, 3.2, 5.5), wood);
+      base.position.y = 1.2;
+      const roof = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 4.8, 2.4, 4, 1), roofM);
+      roof.rotation.y = Math.PI / 4;
+      roof.scale.set(1.15, 1, 0.9);
+      roof.position.y = 4;
+      const door = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.9, 0.1), dark);
+      door.position.set(0, 0.95, 2.8);
+      const win = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.8, 0.1), lam('#ffd27a'));
+      win.position.set(2, 1.8, 2.8);
+      hut.add(base, roof, door, win);
+      hut.traverse((o) => { if (o.isMesh) { o.castShadow = this.quality.shadows; o.receiveShadow = true; } });
+      hut.position.set(e.x, e.y - 0.4, e.z);
+      hut.rotation.y = Math.atan2(-e.a.tz, e.a.tx);
+      this.group.add(hut);
+      w.colliders.add({ x: e.x, z: e.z, r: 3.6, h: 5, type: 'post' });
     }
   }
 

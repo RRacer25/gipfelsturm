@@ -67,6 +67,7 @@ export class World {
     this.setupRamps();
     this.setupGates();
     this.setupRails();
+    this.setupTunnels();
     this.setupBonusGates();
     this.setupHazards();
     this.setupCoins();
@@ -243,6 +244,20 @@ export class World {
           const back = 1 - smoothstep(0, 1, (s - s0 - m.length) / recover);
           y[i] -= m.drop * down * back;
         }
+      } else if (m.type === 'bank') {
+        // Steilkurve: Außenseite deutlich höher (Richtung aus der Kurvenkrümmung)
+        let sum = 0;
+        for (let i = Math.max(0, Math.floor(s0)); i < Math.min(n, s0 + m.length); i++) sum += p.bank[i];
+        const sg = m.dir || Math.sign(sum) || 1;
+        for (let i = 0; i < n; i++) {
+          const s = i - s0;
+          if (s < 0 || s > m.length) continue;
+          const fade = smoothstep(0, 15, s) * smoothstep(0, 15, m.length - s);
+          p.bank[i] = lerp(p.bank[i], sg * m.bank, fade);
+        }
+      } else if (m.type === 'pipe') {
+        // Halfpipe: Wände werden beim Einschneiden der Piste gebaut
+        (p.pipes ||= []).push({ s0, s1: s0 + m.length, r: m.radius || 5, h: m.height || 3.4 });
       } else if (m.type === 'rollers') {
         for (let i = 0; i < n; i++) {
           const s = i - s0;
@@ -277,6 +292,7 @@ export class World {
     const trackY = new Float32Array(total);
     const lat = new Float32Array(total);
     const marg = new Float32Array(total);
+    const offp = new Uint8Array(total); // 1 = unpräparierter Weg
     let done = 0;
     const totalSamples = this.paths.reduce((a, p) => a + p.count, 0);
     for (const p of this.paths) {
@@ -284,7 +300,15 @@ export class World {
       const depth = new Float32Array(p.count);
       for (let k = 0; k < p.count; k++) depth[k] = Math.abs(this.gridHeight(p.x[k], p.z[k]) - p.y[k]);
       const depthS = boxBlur(depth, 20);
+      const pipeAt = (k) => {
+        for (const q of p.pipes || []) {
+          if (k < q.s0 - 12 || k > q.s1 + 12) continue;
+          return { q, wgt: smoothstep(q.s0 - 12, q.s0, k) * (1 - smoothstep(q.s1, q.s1 + 12, k)) };
+        }
+        return null;
+      };
       for (let k = 0; k < p.count; k++) {
+        const pipe = pipeAt(k);
         const margin = Math.min(70, Math.max(p.margin, depthS[k] * 1.5));
         const px = p.x[k], pz = p.z[k], py = p.y[k];
         const half = p.w[k] / 2;
@@ -310,8 +334,17 @@ export class World {
               edge[idx] = e;
               const lc = clamp(l, -half, half);
               trackY[idx] = py + bank * lc; // Querneigung nur auf der Fahrfläche
+              if (pipe) {
+                // Halfpipe-Wand: Viertelkreis bis zur Höhe h, oben flaches Deck
+                const { r: pr, h: ph } = pipe.q;
+                const d = Math.sqrt(pr * pr - (pr - ph) * (pr - ph));
+                const xw = Math.abs(l) - (half - d);
+                const wall = xw <= 0 ? 0 : xw < d ? pr - Math.sqrt(pr * pr - xw * xw) : ph;
+                trackY[idx] += wall * pipe.wgt;
+              }
               lat[idx] = l;
               marg[idx] = margin;
+              offp[idx] = p.def.offpiste ? 1 : 0;
             }
           }
         }
@@ -331,7 +364,7 @@ export class World {
         const m = marg[idx];
         const w = 1 - smoothstep(0, m, e);
         H[idx] = lerp(H[idx], trackY[idx], w);
-        piste[idx] = Math.round(255 * (1 - smoothstep(-1.5, 1.5, e)));
+        piste[idx] = Math.round(255 * (1 - smoothstep(-1.5, 1.5, e)) * (offp[idx] ? 0.15 : 1));
       }
       if ((j & 127) === 0) { onProgress(0.7 + 0.3 * j / nz); await yieldFrame(); }
     }
@@ -367,19 +400,31 @@ export class World {
       const nxv = a.tz, nzv = -a.tx;
       const lip = (r.lip * Math.PI) / 180;
       const R = r.length / Math.sin(lip);
+      // facing: Seitenrampe (Quarterpipe/Wallride) steigt quer zur Piste an, 'out' = nach außen
+      let tx = a.tx, tz = a.tz, sx = nxv, sz = nzv;
+      if (r.facing) {
+        const sg = r.facing === 'left' ? -1 : r.facing === 'right' ? 1 : Math.sign(r.lateral || 1);
+        tx = nxv * sg; tz = nzv * sg; sx = a.tx; sz = a.tz;
+      }
+      const height = R - Math.sqrt(R * R - r.length * r.length);
+      const deck = r.deck || 0; // Tisch/Plattform: flaches Deck nach dem Absprung
+      const down = deck ? height / 0.42 : 0; // danach Landehang
       const ramp = {
         ...r,
         s,
         ox: a.x + nxv * (r.lateral || 0),
         oz: a.z + nzv * (r.lateral || 0),
-        tx: a.tx, tz: a.tz, nx: nxv, nz: nzv,
+        tx, tz, nx: sx, nz: sz,
         R,
-        height: R - Math.sqrt(R * R - r.length * r.length),
+        height,
+        deck, down,
+        total: r.length + deck + down,
+        taper: r.taper || (r.facing ? 3 : 0),
         lipRad: lip,
       };
-      ramp.cx = ramp.ox + ramp.tx * r.length / 2;
-      ramp.cz = ramp.oz + ramp.tz * r.length / 2;
-      ramp.bound = Math.hypot(r.length / 2, r.width / 2) + 0.5;
+      ramp.cx = ramp.ox + ramp.tx * ramp.total / 2;
+      ramp.cz = ramp.oz + ramp.tz * ramp.total / 2;
+      ramp.bound = Math.hypot(ramp.total / 2, r.width / 2) + 0.5;
       this.ramps.push(ramp);
     }
     // Hindernisse im Streckenbereich (von Hand gesetzt)
@@ -537,6 +582,7 @@ export class World {
   // Rails zum Grinden: gerade Stangen entlang der Piste
   setupRails() {
     for (const r of this.track.rails || []) {
+      if (r.curve || r.arc || r.drop) { this.addRailChain(r); continue; }
       const p = this.pathById[r.path];
       const s0 = this.findS(p, r.near);
       const a = p.at(s0, {}), b = p.at(s0 + r.length, {});
@@ -556,6 +602,61 @@ export class World {
   }
 
   // Punkt auf dem Rail (t von 0 bis 1)
+  // Gebogenes Rail (curve: seitlicher Versatz am Ende), Regenbogen (arc: Höhe in der Mitte), Down-Rail (drop: Start höher).
+  // Wird aus kurzen, verketteten geraden Stücken gebaut; der Grind läuft nahtlos weiter.
+  addRailChain(r) {
+    const p = this.pathById[r.path];
+    const s0 = this.findS(p, r.near);
+    const n = r.segments || 8;
+    const h = r.height ?? 0.55;
+    const pts = [];
+    for (let i = 0; i <= n; i++) {
+      const f = i / n;
+      const a = p.at(s0 + r.length * f, {});
+      const lat = (r.lateral || 0) + (r.curve || 0) * (1 - Math.cos((f * Math.PI) / 2));
+      const x = a.x + a.tz * lat, z = a.z - a.tx * lat;
+      const y = this.surface(x, z) + h + (r.arc || 0) * Math.sin(Math.PI * f) + (r.drop || 0) * (1 - f);
+      pts.push([x, y, z]);
+    }
+    let prev = null;
+    for (let i = 0; i < n; i++) {
+      const [x0, y0, z0] = pts[i], [x1, y1, z1] = pts[i + 1];
+      const len = Math.hypot(x1 - x0, z1 - z0);
+      const seg = {
+        ...r, path: p, s0: s0 + (r.length * i) / n, s1: s0 + (r.length * (i + 1)) / n, x0, z0, x1, z1, y0, y1, h, len,
+        dx: (x1 - x0) / len, dz: (z1 - z0) / len,
+        cx: (x0 + x1) / 2, cz: (z0 + z1) / 2,
+        style: r.style || 'rail',
+        chained: i > 0,
+        prev,
+        next: null,
+      };
+      if (prev) prev.next = seg;
+      prev = seg;
+      this.rails.push(seg);
+    }
+  }
+
+  // Schneetunnel: gewölbte Röhre über der Piste; Wände halten den Fahrer drinnen (weich, ohne Sturz)
+  setupTunnels() {
+    this.tunnels = [];
+    for (const t of this.track.tunnels || []) {
+      const p = this.pathById[t.path];
+      const s0 = this.findS(p, t.near);
+      const R = t.radius || 4;
+      const pts = [];
+      for (let s = s0; s <= s0 + t.length; s += 1.5) {
+        const a = p.at(s, {});
+        const x = a.x + a.tz * (t.lateral || 0), z = a.z - a.tx * (t.lateral || 0);
+        pts.push({ x, z, y: this.surface(x, z), tx: a.tx, tz: a.tz });
+        for (const sg of [-1, 1]) {
+          this.colliders.add({ x: x + a.tz * sg * (R + 0.4), z: z - a.tx * sg * (R + 0.4), r: 0.5, h: R, type: 'tunnel', soft: true });
+        }
+      }
+      this.tunnels.push({ ...t, s0, R, pts });
+    }
+  }
+
   railPoint(r, t, out) {
     out.x = r.x0 + (r.x1 - r.x0) * t;
     out.y = r.y0 + (r.y1 - r.y0) * t;
@@ -658,11 +759,10 @@ export class World {
   rampAdd(ramp, x, z) {
     const dx = x - ramp.ox, dz = z - ramp.oz;
     const u = dx * ramp.tx + dz * ramp.tz;
-    if (u < 0 || u > ramp.length) return -1;
+    if (u < 0 || u > ramp.total) return -1;
     const w = dx * ramp.nx + dz * ramp.nz;
     if (Math.abs(w) > ramp.width / 2) return -1;
-    const R = ramp.R;
-    return R - Math.sqrt(R * R - u * u);
+    return rampProfile(ramp, u) * rampTaper(ramp, w);
   }
 
   // Oberflächenhöhe inkl. Rampen
@@ -683,16 +783,23 @@ export class World {
     const e = 0.75;
     let gx = (this.gridHeight(x + e, z) - this.gridHeight(x - e, z)) / (2 * e);
     let gz = (this.gridHeight(x, z + e) - this.gridHeight(x, z - e)) / (2 * e);
-    let best = 0, ramp = null, u = 0;
+    let best = 0, ramp = null, u = 0, wv = 0;
     for (const r of this.ramps) {
       if (Math.abs(x - r.cx) > r.bound || Math.abs(z - r.cz) > r.bound) continue;
       const a = this.rampAdd(r, x, z);
-      if (a > best) { best = a; ramp = r; u = (x - r.ox) * r.tx + (z - r.oz) * r.tz; }
+      if (a > best) { best = a; ramp = r; u = (x - r.ox) * r.tx + (z - r.oz) * r.tz; wv = (x - r.ox) * r.nx + (z - r.oz) * r.nz; }
     }
     if (ramp) {
-      const slope = u / Math.sqrt(Math.max(1e-4, ramp.R * ramp.R - u * u));
+      const tp = rampTaper(ramp, wv);
+      const slope = rampSlope(ramp, u) * tp;
       gx += slope * ramp.tx;
       gz += slope * ramp.tz;
+      if (ramp.taper) {
+        // seitlich ein- und auslaufende Höhe (Wallride, Quarterpipe)
+        const e = 0.05, d = (rampTaper(ramp, wv + e) - rampTaper(ramp, wv - e)) / (2 * e) * rampProfile(ramp, u);
+        gx += d * ramp.nx;
+        gz += d * ramp.nz;
+      }
     }
     const l = Math.sqrt(gx * gx + 1 + gz * gz);
     out.x = -gx / l; out.y = 1 / l; out.z = -gz / l;
@@ -733,6 +840,23 @@ export class World {
     this.start = mk('main', t.start.near);
     this.finish = mk('main', t.finish.near);
   }
+}
+
+// Höhenprofil einer Rampe entlang u: Kreisbogen bis zur Kante, optional Deck und Landehang
+export function rampProfile(r, u) {
+  if (u <= r.length) return r.R - Math.sqrt(Math.max(0, r.R * r.R - u * u));
+  if (u <= r.length + r.deck) return r.height;
+  return Math.max(0, r.height - (u - r.length - r.deck) * 0.42);
+}
+export function rampSlope(r, u) {
+  if (u <= r.length) return u / Math.sqrt(Math.max(1e-4, r.R * r.R - u * u));
+  if (u <= r.length + r.deck) return 0;
+  return -0.42;
+}
+export function rampTaper(r, w) {
+  if (!r.taper) return 1;
+  const d = r.width / 2 - Math.abs(w);
+  return smoothstep(0, r.taper, d);
 }
 
 // Eisflächen: einzelne, klar begrenzte Flecken auf der Piste (Strecken können sie über track.ice abschalten)

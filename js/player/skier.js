@@ -547,6 +547,17 @@ export class Skier {
     g.style = style.name;
     // Halt verloren: Balance zu weit, oder zu langsam geworden
     if (Math.abs(g.bal) > 1 || g.speed < 1.2) return this.endGrind(false, Math.sign(g.bal) || 1);
+    // verkettete Stücke (gebogene Rails, Regenbogen): nahtlos weiter
+    const nxt = g.t >= 1 && g.dir > 0 ? r.next : g.t <= 0 && g.dir < 0 ? r.prev : null;
+    if (nxt) {
+      const over = g.dir > 0 ? (g.t - 1) * g.len3 : -g.t * g.len3;
+      g.rail = nxt;
+      g.len3 = Math.hypot(nxt.len, nxt.y1 - nxt.y0);
+      g.t = g.dir > 0 ? over / g.len3 : 1 - over / g.len3;
+      g.railYaw = Math.atan2(nxt.dx * g.dir, nxt.dz * g.dir);
+      g.total = (g.total || r.len) + nxt.len;
+      return;
+    }
     const jump = input.jumpReleased || input.jumpPressed;
     if (g.t >= 1 || g.t <= 0 || jump) this.endGrind(jump);
   }
@@ -568,7 +579,7 @@ export class Skier {
       this.wobble = 1;
       this.railCool = 0.6;
     }
-    const res = fall ? null : this.tricks.grind(g.time, g.rail.len, this.time, g.style);
+    const res = fall ? null : this.tricks.grind(g.time, g.total || g.rail.len, this.time, g.style);
     this.hooks.onGrindEnd?.(res, g);
     this.takeoff(jumped);
   }
@@ -590,7 +601,7 @@ export class Skier {
       const d = Math.sqrt(d2) || 0.01;
       const nx = dx / d, nz = dz / d;
       const into = -(this.vel.x * nx + this.vel.z * nz);
-      if (into > 5.5) {
+      if (into > 5.5 && !c.soft) {
         this.hitObstacle(c, into);
         return;
       }
