@@ -238,7 +238,7 @@ export default {
     { type: 'deer', path: 'klippen', near: [-100, 2440] },
   ],
 
-  medals: { gold: 155, silver: 174, bronze: 197 },
+  medals: { gold: 138, silver: 155, bronze: 176 },
   challenges: [
     { type: 'clean', label: 'Ohne Sturz ins Ziel' },
     { type: 'trick', value: 1500, label: 'Ein Trick mit über 1.500 Punkten' },

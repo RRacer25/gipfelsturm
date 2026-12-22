@@ -133,7 +133,7 @@ export default {
   start: { near: [0, -30] },
   finish: { near: [0, 1440] },
 
-  medals: { gold: 77, silver: 86, bronze: 100 },
+  medals: { gold: 65, silver: 73, bronze: 83 },
   challenges: [
     { type: 'score', value: 15000, label: '15.000 Punkte in einer Fahrt' },
     { type: 'grind', value: 6, label: '6 Sekunden auf Rails in einer Fahrt' },

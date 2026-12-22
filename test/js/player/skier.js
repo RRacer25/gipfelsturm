@@ -17,14 +17,14 @@ const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t
 
 export const PHYS = {
   // Reibung Ski/Schnee (gewachster Ski auf präparierter Piste ~0.035)
-  muPiste: 0.03,
-  muPowder: 0.08,
+  muPiste: 0.022,
+  muPowder: 0.07,
   // Luftwiderstand k = ½·ρ·cw·A / m  (aufrecht ~0.45 m², Hocke ~0.22 m², 80 kg)
-  dragNormal: 0.0033,
-  dragTuck: 0.00155,
+  dragNormal: 0.0025,
+  dragTuck: 0.00105,
   dragBrake: 0.0062,
   powderDrag: 0.010, // Schneewiderstand im Tiefschnee, wächst mit dem Tempo
-  maxSpeed: 31, // ~112 km/h, darüber nur noch sanft
+  maxSpeed: 37, // ~133 km/h, darüber nur noch sanft
   // Kurven: Radius bei voller Aufkantung wächst mit dem Tempo, Querkraft ist begrenzt (sonst rutscht man)
   carveR0: 3,
   carveRv: 0.42,
@@ -200,8 +200,9 @@ export class Skier {
     const k = input.brake > 0 ? PHYS.dragBrake : THREE.MathUtils.lerp(PHYS.dragNormal, PHYS.dragTuck, tuck);
     a.addScaledVector(v, -(k * speed + PHYS.powderDrag * powder));
     // Anschieben mit den Stöcken bzw. Skaten bei niedrigem Tempo
-    this.pushing = input.throttle > 0 && speed < 8;
-    if (this.pushing) a.addScaledVector(f, 3.0 * input.throttle * (1 - speed / 8) * this.dirSign);
+    // Anschieben/Skating-Schritte: kräftig aus dem Stand, bis ~40 km/h spürbar
+    this.pushing = input.throttle > 0 && speed < 11;
+    if (this.pushing) a.addScaledVector(f, 5.0 * input.throttle * (1 - speed / 11) * this.dirSign);
     if (this.boosting && input.brake === 0) a.addScaledVector(v.lengthSq() > 1 ? this.tmp.n.copy(v).normalize() : f, PHYS.boostAccel);
     const turbo = (this.cheat?.speed || 1) - 1;
     if (turbo > 0 && input.brake === 0) a.addScaledVector(f, 5 * turbo * (input.throttle > 0 ? 1.6 : 0.6) * this.dirSign);

@@ -637,7 +637,7 @@ class Game {
       });
       // Tempo-Effekte und Zusatzgeräusche
       const kmh = sk.state === 'crash' ? 0 : sk.speed * 3.6;
-      const fx = this.settings.speedFx && riding ? Math.min(0.9, Math.max(0, (kmh - 75) / 60) * 0.7 + (sk.boosting ? 0.45 : 0)) : 0;
+      const fx = this.settings.speedFx && riding ? Math.min(0.9, Math.max(0, (kmh - 55) / 55) * 0.75 + (sk.boosting ? 0.45 : 0)) : 0;
       this.ui.speedFx(fx, sk.boosting);
       const rumble = r.mode === 'avalanche' && riding ? Math.max(0, 1 - (r.gap ?? 100) / 140) : 0;
       this.ui.avaFx(r.mode === 'avalanche' && this.mode === 'play' ? Math.max(0, 1 - (r.gap ?? 100) / 55) * 0.85 : 0);
