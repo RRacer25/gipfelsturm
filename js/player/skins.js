@@ -13,6 +13,9 @@ export const EQUIP = {
 export const SKINS = [
   { id: 'std', name: 'Standard', desc: 'Deine Ski-Farbe aus dem Charakter', price: 0 },
   { id: 'race', name: 'Rennstreifen', desc: 'Weiß mit roten und blauen Streifen', price: 0 },
+  { id: 'logo', name: 'Logo-Druck', desc: 'Schwarz mit großem weißem Schriftzug', price: 0 },
+  { id: 'tag', name: 'Graffiti', desc: 'Bunte Sprühschrift auf Weiß', price: 120 },
+  { id: 'peak', name: 'Sonnengipfel', desc: 'Sonnenuntergang über den Bergen', price: 180 },
   { id: 'camo', name: 'Schnee-Tarn', desc: 'Winter-Tarnmuster', price: 80 },
   { id: 'tiger', name: 'Tiger', desc: 'Orange mit schwarzen Streifen', price: 140 },
   { id: 'flame', name: 'Flammen', desc: 'Lodernde Flammen auf Schwarz', price: 160 },
@@ -43,7 +46,7 @@ function rng(seed) {
 }
 
 // Malt das Muster. w x h: Breite quer, Höhe entlang des Geräts. glow: zweiter Durchgang nur für Leuchtteile.
-function paint(id, ctx, w, h, base, glow = false) {
+function paint(id, ctx, w, h, base, glow = false, kind = w > 80 ? 'board' : 'ski') {
   const r = rng(id.length * 977 + id.charCodeAt(0) * 31);
   const g = ctx;
   const lin = (stops, x0 = 0, y0 = 0, x1 = 0, y1 = h) => {
@@ -51,15 +54,77 @@ function paint(id, ctx, w, h, base, glow = false) {
     stops.forEach(([o, c]) => gr.addColorStop(o, c));
     return gr;
   };
+  // Schriftzug längs des Geräts (liest sich von hinten nach vorne)
+  const text = (str, color, size, y = h / 2, opts = {}) => {
+    g.save();
+    g.translate(w / 2 + (opts.dx || 0), y);
+    g.rotate(-Math.PI / 2);
+    g.font = `italic 900 ${size}px "Arial Black", Impact, "Helvetica Neue", Arial, sans-serif`;
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    let s = 1;
+    const m = g.measureText(str).width;
+    const maxL = h * (opts.max || 0.86);
+    if (m > maxL) s = maxL / m;
+    g.scale(s, 1);
+    if (opts.stroke) { g.lineWidth = opts.stroke; g.strokeStyle = opts.strokeColor || '#000'; g.lineJoin = 'round'; g.strokeText(str, 0, 0); }
+    g.fillStyle = color;
+    g.fillText(str, 0, 0);
+    g.restore();
+  };
+  // Ski: Schriftzug vorne und hinten (die Mitte verdeckt die Bindung); Brett: einmal groß
+  const brand = (color, size = w * 0.62) => {
+    if (kind === 'board') return text('GIPFELSTURM', color, size, h * 0.5);
+    text('GIPFEL', color, size, h * 0.27, { max: 0.36 });
+    text('STURM', color, size, h * 0.73, { max: 0.36 });
+  };
   g.fillStyle = glow ? '#000' : base;
   g.fillRect(0, 0, w, h);
   switch (id) {
     case 'std': {
       if (glow) break;
-      g.fillStyle = 'rgba(255,255,255,0.18)';
-      g.fillRect(0, h * 0.48, w, h * 0.04);
-      g.fillStyle = 'rgba(0,0,0,0.25)';
-      g.fillRect(w * 0.42, 0, w * 0.16, h);
+      // Grundfarbe mit dunkler Spitze, Schriftzug und kleinem Bergsymbol
+      g.fillStyle = 'rgba(0,0,0,0.35)';
+      g.fillRect(0, 0, w, h * 0.12);
+      g.fillRect(0, h * 0.9, w, h * 0.1);
+      brand('rgba(255,255,255,0.92)', w * 0.5);
+      g.fillStyle = '#fff';
+      g.beginPath(); g.moveTo(w * 0.2, h * 0.86); g.lineTo(w * 0.5, h * 0.8); g.lineTo(w * 0.8, h * 0.86); g.closePath(); g.fill();
+      break;
+    }
+    case 'logo': {
+      if (glow) break;
+      g.fillStyle = '#101216'; g.fillRect(0, 0, w, h);
+      brand('#ffffff', w * 0.8);
+      g.fillStyle = '#ff4b2b'; g.fillRect(0, h * 0.06, w, h * 0.02);
+      g.fillStyle = '#ffffff'; g.fillRect(0, h * 0.92, w, h * 0.012);
+      break;
+    }
+    case 'tag': {
+      if (glow) break;
+      g.fillStyle = '#f2f4f7'; g.fillRect(0, 0, w, h);
+      // Farbspritzer
+      for (let i = 0; i < 60; i++) {
+        g.fillStyle = ['#ff3b6b', '#2fd3ff', '#ffd400', '#35e08a', '#b26bff'][i % 5];
+        g.globalAlpha = 0.25 + r() * 0.5;
+        g.beginPath(); g.arc(r() * w, r() * h, 1 + r() * w * 0.12, 0, Math.PI * 2); g.fill();
+      }
+      g.globalAlpha = 1;
+      text('SHRED', '#ff3b6b', w * 0.95, h * 0.27, { max: 0.38, stroke: w * 0.16, strokeColor: '#111418' });
+      text('SNOW', '#2fd3ff', w * 0.95, h * 0.73, { max: 0.38, stroke: w * 0.16, strokeColor: '#111418' });
+      break;
+    }
+    case 'peak': {
+      if (glow) break;
+      g.fillStyle = lin([[0, '#2a1650'], [0.45, '#ff5f6d'], [0.7, '#ffc371'], [1, '#ffe8b0']]); g.fillRect(0, 0, w, h);
+      // Sonne und Bergkette
+      g.fillStyle = 'rgba(255,240,200,0.9)';
+      g.beginPath(); g.arc(w * 0.5, h * 0.55, w * 0.32, 0, Math.PI * 2); g.fill();
+      g.fillStyle = '#1b1030';
+      g.beginPath(); g.moveTo(0, h);
+      for (let y = h; y >= h * 0.6; y -= h * 0.04) g.lineTo(w * (0.15 + r() * 0.7), y);
+      g.lineTo(w, h * 0.6); g.lineTo(w, h); g.closePath(); g.fill();
+      text('GIPFEL', '#ffffff', w * 0.7, h * 0.24, { max: 0.36 });
       break;
     }
     case 'race': {

@@ -5,6 +5,7 @@ import { MODES, SPECIALS, priceOf, MEDAL_LABEL } from '../game/progress.js';
 import { account } from '../core/account.js';
 import { store as storeRef } from '../core/storage.js';
 import { SKINS, EQUIP, skinPreview, skinById } from '../player/skins.js';
+import { DEFAULT_LOOK } from '../player/skier-model.js';
 
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -20,8 +21,9 @@ export const DIFF_LABEL = { blau: 'LEICHT', rot: 'MITTEL', schwarz: 'SCHWER' };
 
 export const LOOK_OPTIONS = {
   jacket: { label: 'Jacke', colors: ['#e8352b', '#ff8a00', '#ffd400', '#2bb673', '#1a7cf0', '#6b4cff', '#e83e8c', '#f2f4f7', '#1d232b'] },
+  accent: { label: 'Zweitfarbe', colors: ['#15181c', '#f2f4f7', '#ff3b2f', '#1a7cf0', '#ffd400', '#2bb673', '#ff5fa2', '#6b4cff'] },
   pants: { label: 'Hose', colors: ['#1f2630', '#3b4452', '#14365f', '#4a2f22', '#f2f4f7', '#e8352b', '#2d5b3a'] },
-  helmet: { label: 'Helm', colors: ['#f4f6f8', '#111418', '#e8352b', '#1a7cf0', '#ffd400', '#ff8a00', '#2bb673'] },
+  helmet: { label: 'Mütze / Helm', colors: ['#f4f6f8', '#111418', '#e8352b', '#1a7cf0', '#ffd400', '#ff8a00', '#2bb673'] },
   goggles: { label: 'Brille', colors: ['#ff9a1f', '#2fd3ff', '#b26bff', '#ff3b6b', '#35e08a', '#e9eef5'] },
   skis: { label: 'Ski', colors: ['#1a7cf0', '#e8352b', '#ffd400', '#111418', '#f2f4f7', '#2bb673', '#ff5fa2'] },
   gloves: { label: 'Handschuhe', colors: ['#15181c', '#e8352b', '#f2f4f7', '#1a7cf0', '#ff8a00'] },
@@ -41,6 +43,13 @@ const starsHtml = (have, n) => `<span class="stars-inline">${Array.from({ length
 const MODE_ICON = { race: '⏱', tricks: '🤸', avalanche: '🏔' };
 const BOARD_KEY = (trackId, mode) => (mode === 'race' ? trackId : `${trackId}:${mode}`);
 export { BOARD_KEY };
+
+// Schnitt, Kopfbedeckung und Muster: frei wählbar
+export const STYLE_OPTIONS = {
+  fit: { label: 'Schnitt', items: [['free', 'Freeride (weit)'], ['race', 'Rennanzug (eng)']] },
+  head: { label: 'Kopf', items: [['beanie', 'Mütze'], ['helmet', 'Helm']] },
+  pattern: { label: 'Jacken-Muster', items: [['split', 'Diagonal'], ['block', 'Brustband'], ['stripe', 'Seitenstreifen'], ['solid', 'Einfarbig']] },
+};
 
 export const LOOK_PRESETS = [
   { name: 'Rennteam', look: { jacket: '#e8352b', pants: '#1f2630', helmet: '#f4f6f8', goggles: '#ff9a1f', skis: '#1a7cf0', gloves: '#15181c' } },
@@ -243,6 +252,18 @@ export class UI {
         }
         g.setLook(p.look);
         this.renderRider();
+      };
+    }
+    $('#riderStyle').innerHTML = Object.entries(STYLE_OPTIONS)
+      .map(([key, o]) => `<div class="field"><span>${o.label}</span><div class="seg style-seg">${o.items
+        .map(([v, l]) => `<button data-style="${key}" data-v="${v}" class="${(g.look[key] || DEFAULT_LOOK[key]) === v ? 'on' : ''}">${esc(l)}</button>`)
+        .join('')}</div></div>`)
+      .join('');
+    for (const b of document.querySelectorAll('[data-style]')) {
+      b.onclick = () => {
+        g.audio.click();
+        g.setLook({ [b.dataset.style]: b.dataset.v });
+        for (const x of document.querySelectorAll(`[data-style="${b.dataset.style}"]`)) x.classList.toggle('on', x === b);
       };
     }
     $('#riderOptions').innerHTML = Object.entries(LOOK_OPTIONS)

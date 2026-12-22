@@ -85,7 +85,8 @@ Punkte gibt es nur für gelandete Sprünge. Lässt du die Dreh-Taste los, rastet
 - **Trick-Attacke**: 90 Sekunden lang so viele Punkte wie möglich. Goldene Tore geben 5 s extra.
 - **Lawinen-Flucht**: Eine Lawine rollt hinter dir her. Goldene Tore werfen sie zurück.
 - Pro Strecke gibt es 3 Herausforderungen (Sterne). Münzen und Sterne schalten Farben und Spezial-Ausrüstung frei (Menü „Charakter“).
-- **Inventar**: Ski oder Snowboard wählen. Das Snowboard springt höher, dreht schneller und lenkt weicher. Dazu 13 Skins mit Mustern, Leuchten (Neon, Lava, Polarlicht), Hologramm-Schimmer und Gold-Chrom; einmal gekauft, gelten sie für Ski und Board.
+- **Inventar**: Ski oder Snowboard wählen. Das Snowboard springt höher, dreht schneller und lenkt weicher. Dazu 16 Skins mit Mustern, Leuchten (Neon, Lava, Polarlicht), Hologramm-Schimmer und Gold-Chrom; einmal gekauft, gelten sie für Ski und Board. Dazu Twin-Tip-Ski und Designs mit großem Schriftzug (Logo-Druck, Graffiti, Sonnengipfel).
+- **Charakter-Stil**: Schnitt Freeride (weite Kapuzenjacke, Baggy-Hose mit Aufnäher) oder Rennanzug (eng, gesteppt), Mütze mit Bommel oder Helm, Jacken-Muster (Diagonal, Brustband, Seitenstreifen, Einfarbig) mit frei wählbarer Zweitfarbe. Stoff, Kordeln, Bommel und Saum bewegen sich im Fahrtwind.
 - Strecken: **Adlerkamm** (schwer) und **Snowpark Sonnhang** (Kicker, Rails zum Grinden, Abendlicht).
 
 ## Projektaufbau

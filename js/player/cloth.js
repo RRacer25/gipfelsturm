@@ -150,3 +150,49 @@ export function addWind(material, uniforms, looseness = 1) {
   material.customProgramCacheKey = () => `wind${looseness}`;
   return material;
 }
+
+// Farbmuster der Jacke als Textur für die Drehkörper-Jacke (u = rundherum ab vorne, v = unten → oben).
+// pattern: 'solid' | 'split' (diagonal zweifarbig) | 'block' (Brustband) | 'stripe' (Streifen + Seitenteile)
+const patCache = new Map();
+export function jacketPattern(pattern, main, accent, trim) {
+  if (!hasDom) return null;
+  const key = `${pattern}|${main}|${accent}|${trim}`;
+  if (patCache.has(key)) return patCache.get(key);
+  const S = 256;
+  const c = document.createElement('canvas');
+  c.width = c.height = S;
+  const g = c.getContext('2d');
+  const img = g.createImageData(S, S);
+  const col = (hex) => {
+    const v = parseInt(hex.slice(1), 16);
+    return [(v >> 16) & 255, (v >> 8) & 255, v & 255];
+  };
+  const M = col(main), A = col(accent), T = col(trim);
+  for (let py = 0; py < S; py++) {
+    const v = 1 - (py + 0.5) / S;
+    for (let px = 0; px < S; px++) {
+      const u = (px + 0.5) / S;
+      const xs = Math.sin(u * Math.PI * 2); // + = linke Körperseite
+      let p = M;
+      if (pattern === 'split') {
+        const line = 0.5 + 0.3 * xs;
+        const d = v - line;
+        p = Math.abs(d) < 0.012 ? T : d > 0 ? M : A;
+      } else if (pattern === 'block') {
+        if (v > 0.5 && v < 0.72) p = A;
+        if (Math.abs(v - 0.5) < 0.008 || Math.abs(v - 0.72) < 0.008) p = T;
+      } else if (pattern === 'stripe') {
+        if (Math.abs(xs) > 0.9) p = A;
+        if ((v > 0.6 && v < 0.635) || (v > 0.67 && v < 0.705)) p = T;
+      }
+      const i = (py * S + px) * 4;
+      img.data[i] = p[0]; img.data[i + 1] = p[1]; img.data[i + 2] = p[2]; img.data[i + 3] = 255;
+    }
+  }
+  g.putImageData(img, 0, 0);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 4;
+  patCache.set(key, t);
+  return t;
+}

@@ -3,7 +3,7 @@
 
 import * as THREE from 'three';
 import { skinMaterial } from './skins.js';
-import { clothNormal, addWind } from './cloth.js';
+import { clothNormal, addWind, jacketPattern } from './cloth.js';
 
 export const DEFAULT_LOOK = {
   jacket: '#e8352b',
@@ -12,6 +12,10 @@ export const DEFAULT_LOOK = {
   skis: '#1a7cf0',
   goggles: '#ff9a1f',
   gloves: '#15181c',
+  accent: '#15181c',
+  fit: 'free',
+  head: 'beanie',
+  pattern: 'split',
   equip: 'ski',
   skiSkin: 'std',
   boardSkin: 'std',
@@ -68,7 +72,11 @@ export class SkierModel {
       if (typeof this.look[key] === 'string' && this.look[key][0] === '#') m.color.set(this.look[key]);
     }
     if (this.trimMat) this.trimMat.color.set(this.look.goggles);
-    this.updateShades();
+    if (before.fit !== this.look.fit || before.head !== this.look.head) {
+      this.equip = this.look.equip === 'board' ? 'board' : 'ski';
+      return this.rebuild();
+    }
+    this.updateColors();
     const gearChanged = before.equip !== this.look.equip || before.skiSkin !== this.look.skiSkin || before.boardSkin !== this.look.boardSkin
       || (before.skis !== this.look.skis && this.currentSkin() === 'std');
     if (gearChanged) {
@@ -78,26 +86,65 @@ export class SkierModel {
     }
   }
 
-  // abgesetzte Teile (Schulterpasse, Bündchen, Kniebesatz) in einem dunkleren Ton der Grundfarbe
-  updateShades() {
+  currentSkin() {
+    return this.equip === 'board' ? this.look.boardSkin : this.look.skiSkin;
+  }
+
+  // Farben, die von mehreren Teilen abhängen (Muster, Ärmel, Kapuze, Bündchen) neu setzen
+  updateColors() {
     if (!this.shade) return;
+    const L = this.look;
     const tone = (hex, k) => {
       const c = new THREE.Color(hex);
       const hsl = {};
       c.getHSL(hsl);
       return c.setHSL(hsl.h, hsl.s * 0.9, hsl.l > 0.6 ? hsl.l * 0.55 : hsl.l < 0.15 ? hsl.l + 0.12 : hsl.l * k);
     };
-    this.shade.jacket.color.copy(tone(this.look.jacket, 0.55));
-    this.shade.pants.color.copy(tone(this.look.pants, 0.6));
+    const pat = L.pattern || 'solid';
+    const accent = L.accent || '#15181c';
+    const tex = jacketPattern(pat, L.jacket, accent, L.goggles);
+    const jm = this.jacketMat;
+    if (tex) { jm.map = tex; jm.color.set('#ffffff'); } else { jm.map = null; jm.color.set(L.jacket); }
+    jm.needsUpdate = true;
+    // Ärmel: bei „diagonal“ ein Ärmel in der Zweitfarbe, sonst Grundfarbe
+    this.sleeveMats[0].color.set(pat === 'split' ? accent : L.jacket);
+    this.sleeveMats[1].color.set(L.jacket);
+    this.hoodMat.color.set(pat === 'block' ? accent : L.jacket);
+    this.shade.jacket.color.copy(pat === 'solid' ? tone(L.jacket, 0.55) : new THREE.Color(accent));
+    this.shade.pants.color.copy(tone(L.pants, 0.6));
+    this.pocketMat.color.copy(L.fit === 'race' && pat !== 'solid' ? new THREE.Color(accent) : tone(L.jacket, 0.78));
   }
 
-  currentSkin() {
-    return this.equip === 'board' ? this.look.boardSkin : this.look.skiSkin;
+  // alles neu bauen (Schnitt oder Kopfbedeckung gewechselt)
+  rebuild() {
+    const fp = this.firstPerson;
+    // alte Geometrien, Materialien und eigene Normal-Maps freigeben (Muster-/Skin-Texturen sind geteilt)
+    const mats = new Set();
+    this.root.traverse((o) => {
+      if (!o.isMesh) return;
+      o.geometry.dispose();
+      for (const m of [].concat(o.material)) mats.add(m);
+    });
+    for (const m of mats) {
+      if (m.normalMap) m.normalMap.dispose();
+      m.dispose();
+    }
+    this.root.clear();
+    this.mats = {};
+    this.gear = null;
+    this.firstPerson = false;
+    this.build();
+    this.buildGear();
+    this.setFirstPerson(fp);
+    this.root.traverse((o) => { if (o.isMesh) o.castShadow = this.castShadow ?? true; });
   }
 
   build() {
+    const L = this.look;
+    const free = L.fit !== 'race'; // Freeride: weite Jacke mit Kapuze, Baggy-Hose
+    const beanie = L.head === 'beanie';
     // Wind für den Stoff (wird in pose() gesetzt)
-    this.wind = { uWind: { value: 0 }, uTime: { value: 0 } };
+    this.wind = this.wind || { uWind: { value: 0 }, uTime: { value: 0 } };
     const cloth = (m, kind, rep, loose, nscale = 0.8) => {
       const n = clothNormal(kind);
       if (n) {
@@ -108,25 +155,35 @@ export class SkierModel {
       }
       return addWind(m, this.wind, loose);
     };
-    const jacket = cloth(this.mat('jacket', { rough: 0.5, env: 0.65 }), 'jacket', [3, 1], 1, 1.6);
-    const pants = cloth(this.mat('pants', { rough: 0.85, env: 0.35 }), 'pants', [2, 2], 1.2);
-    const jacketSoft = cloth(this.mat(null, { color: this.look.jacket, rough: 0.55, env: 0.5 }), 'pants', [2, 2], 1.6, 0.6);
+    const soft = (rough = 0.62, env = 0.45) => this.plain('#ffffff', rough, 0, env);
+    // Jacke: Muster-Textur; Freeride-Stoff ist glatter (Softshell), Rennjacke gesteppt
+    this.jacketMat = free
+      ? cloth(soft(0.6, 0.5), 'pants', [3, 2], 1.4, 0.55)
+      : cloth(soft(0.5, 0.65), 'jacket', [3, 1], 1, 1.6);
+    const jacket = this.jacketMat;
+    const pants = cloth(this.mat('pants', { rough: 0.85, env: 0.35 }), 'pants', [2, 2], free ? 1.6 : 1.2, free ? 0.9 : 0.8);
+    const jacketSoft = cloth(this.mat(null, { color: L.jacket, rough: 0.6, env: 0.45 }), 'pants', [2, 2], 1.6, 0.6);
     this.mats.jacketSoft = jacketSoft;
     jacketSoft.userData.key = 'jacket';
+    this.sleeveMats = [cloth(soft(), 'pants', [2, 2], free ? 1.9 : 1.6, 0.6), cloth(soft(), 'pants', [2, 2], free ? 1.9 : 1.6, 0.6)];
+    this.hoodMat = cloth(soft(), 'pants', [2, 2], 1.4, 0.6);
+    this.pocketMat = cloth(soft(0.7), 'pants', [2, 2], 1.2, 0.6);
     this.shade = {
-      jacket: cloth(this.plain('#000', 0.6, 0, 0.4), 'pants', [2, 2], 1.3, 0.6),
+      jacket: cloth(this.plain('#000', 0.7, 0, 0.35), 'gloves', [4, 1], 1.2, 0.7), // Bündchen, gerippt
       pants: cloth(this.plain('#000', 0.75, 0, 0.3), 'pants', [2, 2], 1, 0.6),
     };
-    this.updateShades();
-    const helmet = this.mat('helmet', { rough: 0.22, metal: 0.05, env: 1.0 });
+    const helmet = this.mat('helmet', beanie ? { rough: 0.95, env: 0.2 } : { rough: 0.22, metal: 0.05, env: 1.0 });
+    if (beanie) cloth(helmet, 'gloves', [6, 1], 0.4, 1.1); // Strickrippen
     const goggles = this.mat('goggles', { rough: 0.04, metal: 0.85, env: 1.6 });
     const gloves = cloth(this.mat('gloves', { rough: 0.75 }), 'gloves', [1, 1], 0.3, 0.7);
-    this.trimMat = this.plain(this.look.goggles, 0.35, 0.2, 0.8); // Reflexstreifen in Brillenfarbe
+    this.trimMat = this.plain(L.goggles, 0.35, 0.2, 0.8); // Akzente in Brillenfarbe
     const skin = this.plain('#e2b393', 0.75, 0, 0.2);
     const dark = this.plain('#14171c', 0.6, 0, 0.3);
     const strapM = this.plain('#1c2026', 0.8);
     this.dark = dark;
     const cast = (m) => { m.castShadow = true; return m; };
+    this.flaps = [];
+    this.pack = null;
 
     // Körper-Gruppe: beim Snowboard quer zum Brett gedreht
     this.body = new THREE.Group();
@@ -135,165 +192,232 @@ export class SkierModel {
     // Becken
     this.pelvis = new THREE.Group();
     this.body.add(this.pelvis);
-    const hips = cast(new THREE.Mesh(new THREE.CapsuleGeometry(0.135, 0.15, 6, 12), pants));
+    const hips = cast(new THREE.Mesh(new THREE.CapsuleGeometry(free ? 0.15 : 0.135, 0.15, 6, 12), pants));
     hips.rotation.z = Math.PI / 2;
     hips.scale.set(1, 1, 0.85);
     this.pelvis.add(hips);
-    const belt = new THREE.Mesh(new THREE.CylinderGeometry(0.145, 0.145, 0.05, 16, 1, true), strapM);
-    belt.position.y = 0.07;
-    belt.scale.z = 0.8;
-    this.pelvis.add(belt);
+    if (!free) {
+      const belt = new THREE.Mesh(new THREE.CylinderGeometry(0.145, 0.145, 0.05, 16, 1, true), strapM);
+      belt.position.y = 0.07;
+      belt.scale.z = 0.8;
+      this.pelvis.add(belt);
+    }
 
-    // Beine (im Körperraum, per IK ausgerichtet). Weite Skihose: oben dicker, Knie betont
+    // Beine (im Körperraum, per IK ausgerichtet). Freeride: weite, gerade Baggy-Hose mit Aufnäher
     this.legs = [];
+    const T = free ? [0.122, 0.11, 0.112, 0.108, 0.114] : [0.098, 0.082, 0.08, 0.075, 0.085];
     for (const side of [1, -1]) {
       const thigh = new THREE.Group();
       thigh.rotation.order = 'ZXY';
-      const tm = cast(new THREE.Mesh(new THREE.CylinderGeometry(0.098, 0.082, THIGH, 12, 4), pants));
+      const tm = cast(new THREE.Mesh(new THREE.CylinderGeometry(T[0], T[1], THIGH, 14, 5), pants));
       tm.position.y = -THIGH / 2;
       thigh.add(tm);
-      const knee = cast(new THREE.Mesh(new THREE.SphereGeometry(0.085, 12, 10), this.shade.pants));
+      const knee = cast(new THREE.Mesh(new THREE.SphereGeometry(T[4], 14, 10), free ? pants : this.shade.pants));
       knee.position.y = -THIGH;
       thigh.add(knee);
+      if (free && side > 0) {
+        // Aufnäher außen am linken Oberschenkel
+        const patch = new THREE.Mesh(new THREE.PlaneGeometry(0.07, 0.1), this.trimMat);
+        patch.position.set(T[0] * 0.98, -0.13, 0.01);
+        patch.rotation.set(0, Math.PI / 2, -0.35);
+        thigh.add(patch);
+      }
       const shin = new THREE.Group();
       shin.position.y = -THIGH;
-      const sm = cast(new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.075, SHIN - 0.08, 12, 4), pants));
+      const sm = cast(new THREE.Mesh(new THREE.CylinderGeometry(T[2], T[3], SHIN - 0.08, 14, 5), pants));
       sm.position.y = -SHIN / 2 + 0.02;
       shin.add(sm);
-      // Hosenschlag über dem Schuh
-      const cuff = cast(new THREE.Mesh(new THREE.CylinderGeometry(0.078, 0.092, 0.1, 12), pants));
-      cuff.position.y = -SHIN + 0.08;
+      // Hosenschlag: bei Baggy weit über den Schuh
+      const cuff = cast(new THREE.Mesh(free ? new THREE.CylinderGeometry(0.11, 0.125, 0.15, 14, 2, true) : new THREE.CylinderGeometry(0.078, 0.092, 0.1, 12), pants));
+      cuff.position.y = -SHIN + (free ? 0.06 : 0.08);
       shin.add(cuff);
       thigh.add(shin);
       this.body.add(thigh);
       this.legs.push({ thigh, shin, side, foot: new THREE.Vector3() });
     }
 
-    // Oberkörper: Jacke als Drehkörper mit Taille, Brust und Schultern
+    // Oberkörper: Jacke als Drehkörper
     this.torso = new THREE.Group();
     this.pelvis.add(this.torso);
-    const prof = [[0.0, -0.02], [0.14, -0.02], [0.158, 0.06], [0.168, 0.2], [0.182, 0.33], [0.188, 0.42], [0.165, 0.5], [0.1, 0.555], [0.0, 0.56]]
-      .map(([r, y]) => new THREE.Vector2(r, y));
-    const chest = cast(new THREE.Mesh(new THREE.LatheGeometry(prof, 18), jacket));
+    const prof = free
+      ? [[0.0, -0.13], [0.199, -0.13], [0.205, -0.07], [0.2, 0.03], [0.197, 0.15], [0.202, 0.3], [0.207, 0.4], [0.192, 0.48], [0.13, 0.545], [0.0, 0.56]]
+      : [[0.0, -0.02], [0.14, -0.02], [0.158, 0.06], [0.168, 0.2], [0.182, 0.33], [0.188, 0.42], [0.165, 0.5], [0.1, 0.555], [0.0, 0.56]];
+    const chest = cast(new THREE.Mesh(new THREE.LatheGeometry(prof.map(([r, y]) => new THREE.Vector2(r, y)), 24), jacket));
     chest.scale.set(1.08, 1, 0.74);
     this.torso.add(chest);
-    // Saum der Jacke, etwas weiter
-    const hem = cast(new THREE.Mesh(new THREE.CylinderGeometry(0.155, 0.168, 0.09, 18, 1, true), jacket));
-    hem.scale.set(1.08, 1, 0.78);
-    this.torso.add(hem);
-    // Schulterpasse in dunklerem Ton
-    const yokeProf = [[0.186, 0.4], [0.192, 0.43], [0.17, 0.5], [0.105, 0.556], [0.0, 0.565]].map(([r, y]) => new THREE.Vector2(r, y));
-    const yoke = cast(new THREE.Mesh(new THREE.LatheGeometry(yokeProf, 18), this.shade.jacket));
-    yoke.scale.set(1.09, 1, 0.75);
-    this.torso.add(yoke);
-    // lose Teile, die im Wind flattern
-    this.flaps = [];
-    // verlängerter Rücken der Jacke (Schneefang), hängt am Saum
+    const sx = 1.08, sz = 0.74;
+    if (free) {
+      // gerippter Saumbund in Zweitfarbe
+      const hemBand = cast(new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.199, 0.045, 24, 1, true), this.shade.jacket));
+      hemBand.position.y = -0.11;
+      hemBand.scale.set(sx * 1.01, 1, sz * 1.02);
+      this.torso.add(hemBand);
+      // Bauchtasche (Känguru-Tasche) vorne
+      const pocket = cast(new THREE.Mesh(new THREE.CylinderGeometry(0.205, 0.207, 0.13, 12, 1, true, -0.8, 1.6), this.pocketMat));
+      pocket.position.y = 0.02;
+      pocket.scale.set(sx * 1.01, 1, sz * 1.04);
+      this.torso.add(pocket);
+      // kurzer Reißverschluss am Kragen (Anorak)
+      const zip = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.2, 0.01), dark);
+      zip.position.set(0, 0.43, 0.145);
+      zip.rotation.x = -0.32;
+      this.torso.add(zip);
+      // Kapuze liegt locker im Nacken
+      const hood = cast(new THREE.Mesh(new THREE.SphereGeometry(0.15, 20, 10, 0, Math.PI * 2, 0, Math.PI * 0.5), this.hoodMat));
+      hood.scale.set(1.12, 0.62, 0.95);
+      hood.rotation.x = -0.5;
+      hood.position.set(0, 0.5, -0.12);
+      this.torso.add(hood);
+      const hoodRim = cast(new THREE.Mesh(new THREE.TorusGeometry(0.11, 0.03, 8, 20), this.hoodMat));
+      hoodRim.rotation.x = Math.PI / 2 - 0.25;
+      hoodRim.position.set(0, 0.555, -0.03);
+      hoodRim.scale.set(1.15, 1, 1);
+      this.torso.add(hoodRim);
+    } else {
+      const hem = cast(new THREE.Mesh(new THREE.CylinderGeometry(0.155, 0.168, 0.09, 18, 1, true), jacket));
+      hem.scale.set(sx, 1, 0.78);
+      this.torso.add(hem);
+      const yokeProf = [[0.186, 0.4], [0.192, 0.43], [0.17, 0.5], [0.105, 0.556], [0.0, 0.565]].map(([r, y]) => new THREE.Vector2(r, y));
+      const yoke = cast(new THREE.Mesh(new THREE.LatheGeometry(yokeProf, 18), this.shade.jacket));
+      yoke.scale.set(1.09, 1, 0.75);
+      this.torso.add(yoke);
+      const zip = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.5, 0.01), dark);
+      zip.position.set(0, 0.27, 0.138);
+      zip.rotation.x = -0.05;
+      this.torso.add(zip);
+      const stripe = new THREE.Mesh(new THREE.CylinderGeometry(0.19, 0.19, 0.035, 18, 1, true), this.trimMat);
+      stripe.position.y = 0.36;
+      stripe.scale.set(sx, 1, 0.75);
+      this.torso.add(stripe);
+      const pocket = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.05, 0.012), this.pocketMat);
+      pocket.position.set(-0.08, 0.38, 0.13);
+      pocket.rotation.y = -0.25;
+      this.torso.add(pocket);
+      const hood = cast(new THREE.Mesh(new THREE.TorusGeometry(0.1, 0.035, 8, 16), this.hoodMat));
+      hood.rotation.x = Math.PI / 2;
+      hood.position.set(0, 0.55, -0.02);
+      hood.scale.set(1.05, 1, 1);
+      this.torso.add(hood);
+    }
+    // verlängerter Rücken der Jacke (Schneefang), flattert im Wind
     const backFlap = new THREE.Group();
-    backFlap.position.set(0, 0.0, 0);
-    const bfGeo = new THREE.CylinderGeometry(0.168, 0.176, 0.13, 14, 3, true, Math.PI - 1.0, 2.0);
-    bfGeo.translate(0, -0.065, 0);
-    const bf = cast(new THREE.Mesh(bfGeo, jacketSoft));
-    bf.scale.set(1.08, 1, 0.8);
+    backFlap.position.set(0, free ? -0.13 : 0, 0);
+    const bfGeo = new THREE.CylinderGeometry(free ? 0.2 : 0.168, free ? 0.208 : 0.176, free ? 0.05 : 0.13, 14, 3, true, Math.PI - 1.0, 2.0);
+    bfGeo.translate(0, free ? -0.025 : -0.065, 0);
+    const bf = cast(new THREE.Mesh(bfGeo, free ? this.sleeveMats[1] : jacketSoft));
+    bf.scale.set(sx, 1, free ? 0.78 : 0.8);
     backFlap.add(bf);
     this.torso.add(backFlap);
     this.flaps.push({ obj: backFlap, kind: 'hem' });
     // Kordeln der Kapuze vorne am Kragen
     const cordM = this.plain('#e9edf2', 0.7);
-    for (const sx of [1, -1]) {
+    for (const s of [1, -1]) {
       const cord = new THREE.Group();
-      cord.position.set(sx * 0.035, 0.53, 0.118);
-      const line = new THREE.Mesh(new THREE.CylinderGeometry(0.004, 0.004, 0.12, 4), cordM);
-      line.position.y = -0.06;
+      cord.position.set(s * 0.038, free ? 0.53 : 0.53, free ? 0.13 : 0.118);
+      const line = new THREE.Mesh(new THREE.CylinderGeometry(0.0045, 0.0045, free ? 0.16 : 0.12, 4), cordM);
+      line.position.y = free ? -0.08 : -0.06;
       cord.add(line);
       const tip = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.022, 6), dark);
-      tip.position.y = -0.125;
+      tip.position.y = free ? -0.165 : -0.125;
       cord.add(tip);
       this.torso.add(cord);
-      this.flaps.push({ obj: cord, kind: 'cord', side: sx });
+      this.flaps.push({ obj: cord, kind: 'cord', side: s });
     }
-    // Reißverschluss und Reflexstreifen
-    const zip = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.5, 0.01), dark);
-    zip.position.set(0, 0.27, 0.138);
-    zip.rotation.x = -0.05;
-    this.torso.add(zip);
-    const stripe = new THREE.Mesh(new THREE.CylinderGeometry(0.19, 0.19, 0.035, 18, 1, true), this.trimMat);
-    stripe.position.y = 0.36;
-    stripe.scale.set(1.08, 1, 0.75);
-    this.torso.add(stripe);
-    const pocket = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.05, 0.012), dark);
-    pocket.position.set(-0.08, 0.38, 0.13);
-    pocket.rotation.y = -0.25;
-    this.torso.add(pocket);
-    // eingerollte Kapuze am Kragen
-    const hood = cast(new THREE.Mesh(new THREE.TorusGeometry(0.1, 0.035, 8, 16), jacket));
-    hood.rotation.x = Math.PI / 2;
-    hood.position.set(0, 0.55, -0.02);
-    hood.scale.set(1.05, 1, 1);
-    this.torso.add(hood);
-    // Rucksack
-    this.pack = new THREE.Group();
-    const bag = cast(new THREE.Mesh(new THREE.CapsuleGeometry(0.1, 0.16, 4, 10), this.plain('#2a3038', 0.8)));
-    bag.scale.set(1.25, 1, 0.55);
-    this.pack.add(bag);
-    const flap = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.04, 0.06), this.trimMat);
-    flap.position.set(0, 0.1, -0.035);
-    this.pack.add(flap);
-    for (const s of [1, -1]) {
-      const st = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.34, 0.012), strapM);
-      st.position.set(s * 0.1, 0.0, 0.17);
-      this.pack.add(st);
+    if (!free) {
+      // Rucksack mit losen Gurtenden
+      this.pack = new THREE.Group();
+      const bag = cast(new THREE.Mesh(new THREE.CapsuleGeometry(0.1, 0.16, 4, 10), this.plain('#2a3038', 0.8)));
+      bag.scale.set(1.25, 1, 0.55);
+      this.pack.add(bag);
+      const flap = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.04, 0.06), this.trimMat);
+      flap.position.set(0, 0.1, -0.035);
+      this.pack.add(flap);
+      for (const s of [1, -1]) {
+        const st = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.34, 0.012), strapM);
+        st.position.set(s * 0.1, 0.0, 0.17);
+        this.pack.add(st);
+        const tail = new THREE.Group();
+        tail.position.set(s * 0.1, -0.14, 0.17);
+        const strip = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.12, 0.006), strapM);
+        strip.position.y = -0.06;
+        tail.add(strip);
+        this.pack.add(tail);
+        this.flaps.push({ obj: tail, kind: 'strap', side: s });
+      }
+      this.pack.position.set(0, 0.3, -0.155);
+      this.torso.add(this.pack);
     }
-    // lose Gurtenden unten am Rucksack
-    for (const sx of [1, -1]) {
-      const tail = new THREE.Group();
-      tail.position.set(sx * 0.1, -0.14, 0.17);
-      const strip = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.12, 0.006), strapM);
-      strip.position.y = -0.06;
-      tail.add(strip);
-      this.pack.add(tail);
-      this.flaps.push({ obj: tail, kind: 'strap', side: sx });
-    }
-    this.pack.position.set(0, 0.3, -0.155);
-    this.torso.add(this.pack);
     // Halstuch
-    const gaiter = cast(new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.09, 0.1, 14), gloves));
+    const gaiter = cast(new THREE.Mesh(new THREE.CylinderGeometry(0.072, 0.088, 0.1, 14), free ? this.hoodMat : gloves));
     gaiter.position.y = 0.59;
     this.torso.add(gaiter);
 
-    // Kopf: Gesicht mit Halstuch, Helm mit Lüftungsschlitzen, Brille mit Band
+    // Kopf
     this.head = new THREE.Group();
     this.head.position.y = 0.7;
     this.torso.add(this.head);
-    const face = new THREE.Mesh(new THREE.SphereGeometry(0.1, 16, 12), skin);
-    face.scale.set(0.95, 1.08, 1);
+    const face = new THREE.Mesh(new THREE.SphereGeometry(0.1, 18, 14), skin);
+    face.scale.set(0.93, 1.1, 1);
     this.head.add(face);
-    const nose = new THREE.Mesh(new THREE.ConeGeometry(0.018, 0.04, 6), skin);
+    const nose = new THREE.Mesh(new THREE.ConeGeometry(0.018, 0.042, 6), skin);
     nose.rotation.x = Math.PI / 2;
-    nose.position.set(0, -0.02, 0.1);
+    nose.position.set(0, -0.018, 0.1);
     this.head.add(nose);
-    const mask = new THREE.Mesh(new THREE.SphereGeometry(0.104, 16, 8, 0, Math.PI * 2, Math.PI * 0.55, Math.PI * 0.4), gloves);
-    mask.scale.set(0.97, 1.08, 1.04);
-    this.head.add(mask);
-    const hel = cast(new THREE.Mesh(new THREE.SphereGeometry(0.132, 22, 14, 0, Math.PI * 2, 0, Math.PI * 0.58), helmet));
-    hel.position.set(0, 0.025, -0.008);
-    hel.scale.set(1, 1.02, 1.14);
-    this.head.add(hel);
-    for (const x of [-0.045, 0, 0.045]) {
-      const vent = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.01, 0.09), dark);
-      vent.position.set(x, 0.155, -0.01);
-      this.head.add(vent);
+    let gogR = 0.143, gogY = 0.035;
+    if (beanie) {
+      // Strickmütze mit Umschlag und Bommel, darunter Haare, Brille über den Augen
+      const hair = new THREE.Mesh(new THREE.SphereGeometry(0.104, 16, 10, Math.PI * 1.05, Math.PI * 0.9, Math.PI * 0.3, Math.PI * 0.32), this.plain('#3a2a20', 0.9));
+      hair.scale.set(1, 1.08, 1.05);
+      this.head.add(hair);
+      const cap = cast(new THREE.Mesh(new THREE.SphereGeometry(0.116, 22, 12, 0, Math.PI * 2, 0, Math.PI * 0.52), helmet));
+      cap.position.y = 0.012;
+      cap.scale.set(1, 1.2, 1.06);
+      this.head.add(cap);
+      const fold = cast(new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.119, 0.05, 22, 1, true), helmet));
+      fold.position.y = 0.018;
+      fold.scale.z = 1.07;
+      this.head.add(fold);
+      const pomGeo = new THREE.IcosahedronGeometry(0.04, 1);
+      const pp = pomGeo.attributes.position;
+      for (let i = 0; i < pp.count; i++) {
+        const k = 1 + Math.sin(i * 12.9898) * 0.18;
+        pp.setXYZ(i, pp.getX(i) * k, pp.getY(i) * k, pp.getZ(i) * k);
+      }
+      pomGeo.computeVertexNormals();
+      const pom = cast(new THREE.Mesh(pomGeo, this.trimMat));
+      pom.position.y = 0.158;
+      this.head.add(pom);
+      this.pom = pom;
+      gogR = 0.123; gogY = 0.03;
+      const strap = new THREE.Mesh(new THREE.CylinderGeometry(gogR - 0.002, gogR - 0.002, 0.03, 22, 1, true), this.trimMat);
+      strap.position.y = gogY;
+      strap.scale.z = 1.08;
+      this.head.add(strap);
+    } else {
+      this.pom = null;
+      const mask = new THREE.Mesh(new THREE.SphereGeometry(0.104, 16, 8, 0, Math.PI * 2, Math.PI * 0.55, Math.PI * 0.4), gloves);
+      mask.scale.set(0.97, 1.08, 1.04);
+      this.head.add(mask);
+      const hel = cast(new THREE.Mesh(new THREE.SphereGeometry(0.132, 22, 14, 0, Math.PI * 2, 0, Math.PI * 0.58), helmet));
+      hel.position.set(0, 0.025, -0.008);
+      hel.scale.set(1, 1.02, 1.14);
+      this.head.add(hel);
+      for (const x of [-0.045, 0, 0.045]) {
+        const vent = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.01, 0.09), dark);
+        vent.position.set(x, 0.155, -0.01);
+        this.head.add(vent);
+      }
+      const band = new THREE.Mesh(new THREE.CylinderGeometry(0.137, 0.137, 0.036, 22, 1, true), this.trimMat);
+      band.position.set(0, 0.035, -0.005);
+      band.scale.z = 1.12;
+      this.head.add(band);
     }
-    const band = new THREE.Mesh(new THREE.CylinderGeometry(0.137, 0.137, 0.036, 22, 1, true), this.trimMat);
-    band.position.set(0, 0.035, -0.005);
-    band.scale.z = 1.12;
-    this.head.add(band);
-    const frame = new THREE.Mesh(new THREE.CylinderGeometry(0.143, 0.143, 0.068, 20, 1, true, -1.15, 2.3), dark);
-    frame.position.set(0, 0.035, 0.0);
+    const frame = new THREE.Mesh(new THREE.CylinderGeometry(gogR, gogR, 0.068, 20, 1, true, -1.15, 2.3), dark);
+    frame.position.set(0, gogY, 0.0);
     frame.scale.z = 1.1;
     this.head.add(frame);
-    const lens = new THREE.Mesh(new THREE.CylinderGeometry(0.147, 0.147, 0.054, 20, 1, true, -1.05, 2.1), goggles);
-    lens.position.set(0, 0.035, 0.0);
+    const lens = new THREE.Mesh(new THREE.CylinderGeometry(gogR + 0.004, gogR + 0.004, 0.054, 20, 1, true, -1.05, 2.1), goggles);
+    lens.position.set(0, gogY, 0.0);
     lens.scale.z = 1.1;
     this.head.add(lens);
     // Augenpunkt für die Ego-Sicht
@@ -301,30 +425,32 @@ export class SkierModel {
     this.eye.position.set(0, 0.1, 0.1);
     this.head.add(this.eye);
 
-    // Arme: Oberarm, Unterarm, Fäustling mit Daumen, Stock mit Schlaufe
+    // Arme: Oberarm, Unterarm, Bündchen, Handschuh mit Daumen, Stock mit Schlaufe
     this.arms = [];
-    for (const side of [1, -1]) {
+    const A = free ? { sx: 0.225, sy: 0.45, sh: 0.088, u: [0.082, 0.075], e: 0.075, f: [0.074, 0.068] } : { sx: 0.205, sy: 0.47, sh: 0.077, u: [0.07, 0.06], e: 0.06, f: [0.058, 0.054] };
+    [1, -1].forEach((side, i) => {
+      const sleeve = this.sleeveMats[i];
       const shoulder = new THREE.Group();
-      shoulder.position.set(side * 0.205, 0.47, 0);
+      shoulder.position.set(side * A.sx, A.sy, 0);
       this.torso.add(shoulder);
-      const sh = cast(new THREE.Mesh(new THREE.SphereGeometry(0.077, 12, 10), this.shade.jacket));
+      const sh = cast(new THREE.Mesh(new THREE.SphereGeometry(A.sh, 14, 10), free ? sleeve : this.shade.jacket));
       shoulder.add(sh);
-      const um = cast(new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.06, 0.27, 12, 3), jacketSoft));
+      const um = cast(new THREE.Mesh(new THREE.CylinderGeometry(A.u[0], A.u[1], 0.27, 14, 4), sleeve));
       um.position.y = -0.15;
       shoulder.add(um);
       const elbow = new THREE.Group();
       elbow.position.y = -0.29;
       shoulder.add(elbow);
-      const el = cast(new THREE.Mesh(new THREE.SphereGeometry(0.06, 10, 8), jacketSoft));
+      const el = cast(new THREE.Mesh(new THREE.SphereGeometry(A.e, 12, 8), sleeve));
       elbow.add(el);
-      const fm = cast(new THREE.Mesh(new THREE.CylinderGeometry(0.058, 0.054, 0.23, 12, 3), jacketSoft));
+      const fm = cast(new THREE.Mesh(new THREE.CylinderGeometry(A.f[0], A.f[1], 0.23, 14, 4), sleeve));
       fm.position.y = -0.12;
       elbow.add(fm);
-      const wrist = cast(new THREE.Mesh(new THREE.CylinderGeometry(0.058, 0.062, 0.045, 10), this.shade.jacket));
+      const wrist = cast(new THREE.Mesh(new THREE.CylinderGeometry(A.f[1] + 0.002, A.f[1] + 0.006, 0.05, 12), this.shade.jacket));
       wrist.position.y = -0.225;
       elbow.add(wrist);
-      const gauntlet = cast(new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.066, 0.06, 10), gloves));
-      gauntlet.position.y = -0.255;
+      const gauntlet = cast(new THREE.Mesh(new THREE.CylinderGeometry(0.058, 0.064, 0.05, 10), gloves));
+      gauntlet.position.y = -0.26;
       elbow.add(gauntlet);
       const hand = new THREE.Group();
       hand.position.y = -0.3;
@@ -355,7 +481,8 @@ export class SkierModel {
       tip.position.y = -1.17;
       pole.add(tip);
       this.arms.push({ shoulder, elbow, hand, pole, side });
-    }
+    });
+    this.updateColors();
     this.root.traverse((o) => { if (o.isMesh) o.receiveShadow = false; });
   }
 
@@ -472,7 +599,7 @@ export class SkierModel {
     if (on === this.firstPerson) return;
     this.firstPerson = on;
     this.head.visible = !on;
-    this.pack.visible = !on;
+    if (this.pack) this.pack.visible = !on;
   }
 
   // p: { crouch, tuck, steer, brake, air, spinArms, flipTuck, push, t, dt, accF, accL, speed, grounded, grab }
@@ -515,6 +642,12 @@ export class SkierModel {
         f.obj.rotation.x = clamp(wind * 1.1 + shake * 0.6 + fl.x, -0.4, 1.5);
         f.obj.rotation.z = shake * 0.5 * f.side;
       }
+    }
+
+    // Bommel wippt im Wind
+    if (this.pom) {
+      this.pom.position.z = -wind * 0.025 + Math.sin(t * fq * 0.7) * 0.006 * (0.3 + wind);
+      this.pom.position.y = 0.158 - wind * 0.008 + Math.max(0, -fl.x) * 0.02;
     }
 
     const crouch = clamp(p.crouch + p.tuck * 0.35 + (p.flipTuck || 0) * 0.55 + (board ? 0.24 : 0), 0, 1);
@@ -657,16 +790,16 @@ export class SkierModel {
 
 // ---------- Geometrie für Ski und Snowboard ----------
 function skiWidth(f) {
-  // Taillierung: vorne breit, Mitte schmal, hinten etwas breiter; runde Schaufel
-  const w = 0.088 * (0.9 + 0.16 * Math.pow(Math.abs(f - 0.52) * 2, 1.6));
+  // Twin-Tip: vorne und hinten breiter und rund, Mitte tailliert
+  const w = 0.092 * (0.88 + 0.18 * Math.pow(Math.abs(f - 0.5) * 2, 1.6));
   if (f > 0.95) return w * Math.sqrt(Math.max(0, 1 - ((f - 0.95) / 0.05) ** 2)) * 0.9 + w * 0.1;
-  if (f < 0.02) return w * 0.85;
+  if (f < 0.05) return w * Math.sqrt(Math.max(0, 1 - ((0.05 - f) / 0.05) ** 2)) * 0.9 + w * 0.1;
   return w;
 }
 function skiLift(f) {
-  const tip = Math.max(0, (f - 0.85) / 0.15);
-  const tail = Math.max(0, (0.06 - f) / 0.06);
-  return 0.012 + tip * tip * 0.1 + tail * tail * 0.03;
+  const tip = Math.max(0, (f - 0.86) / 0.14);
+  const tail = Math.max(0, (0.12 - f) / 0.12);
+  return 0.012 + tip * tip * 0.1 + tail * tail * 0.065;
 }
 function boardWidth(f) {
   const side = 0.25 + 0.05 * Math.pow(Math.abs(f - 0.5) * 2, 2); // Taillierung

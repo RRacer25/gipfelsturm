@@ -434,3 +434,6 @@ kbd { display: inline-block; min-width: 24px; padding: 2px 6px; margin-right: 4p
 .adm-seg button.on { border-color: #ffd04d; color: #ffd04d; }
 .adm-note { font-size: 12px; opacity: 0.75; margin: 10px 0 0; line-height: 1.4; }
 .adm-warn { color: #ffd04d; }
+.style-seg { flex-wrap: wrap; }
+.style-seg button { min-width: 44%; font-size: 14px; }
+#riderStyle .field { margin-bottom: 10px; }
