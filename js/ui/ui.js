@@ -6,6 +6,7 @@ import { account } from '../core/account.js';
 import { store as storeRef } from '../core/storage.js';
 import { SKINS, EQUIP, skinPreview, skinById } from '../player/skins.js';
 import { DEFAULT_LOOK } from '../player/skier-model.js';
+import { HAIR_COLORS } from '../player/hair.js';
 import { renderSponsors, updateHudSponsor, menuSponsorText, sponsorFinishHtml } from './sponsors-ui.js';
 
 const $ = (s) => document.querySelector(s);
@@ -45,13 +46,20 @@ const MODE_ICON = { race: '⏱', tricks: '🤸', avalanche: '🏔', endless: '�
 const BOARD_KEY = (trackId, mode) => (mode === 'race' ? trackId : `${trackId}:${mode}`);
 export { BOARD_KEY };
 
-// Schnitt, Kopfbedeckung und Muster: frei wählbar
+// Gesicht, Schnitt, Kopfbedeckung und Muster: frei wählbar
 export const STYLE_OPTIONS = {
+  skin: { label: 'Hautton', items: [['fair', 'Sehr hell'], ['light', 'Hell'], ['medium', 'Mittel'], ['olive', 'Oliv'], ['brown', 'Braun'], ['dark', 'Dunkel']] },
+  face: { label: 'Gesicht', items: [['oval', 'Oval'], ['square', 'Kantig'], ['narrow', 'Schmal']] },
+  eyes: { label: 'Augen', items: [['brown', 'Braun'], ['blue', 'Blau'], ['green', 'Grün'], ['grey', 'Grau']] },
+  beard: { label: 'Bart', items: [['none', 'Ohne'], ['stubble', 'Dreitagebart'], ['beard', 'Vollbart']] },
+  hair: { label: 'Frisur', items: [['short', 'Kurz'], ['ponytail', 'Pferdeschwanz'], ['long', 'Lang offen'], ['braids', 'Zöpfe'], ['curls', 'Locken']] },
+  hairColor: { label: 'Haarfarbe', swatch: true, items: HAIR_COLORS },
   fit: { label: 'Schnitt', items: [['free', 'Freeride (weit)'], ['race', 'Rennanzug (eng)']] },
   jacketStyle: { label: 'Jackenart', items: [['shell', 'Shell'], ['anorak', 'Anorak'], ['puffer', 'Daune']] },
   pantsStyle: { label: 'Hosenschnitt', items: [['baggy', 'Baggy (weit)'], ['slim', 'Slim (schmal)']] },
   head: { label: 'Kopf', items: [['beanie', 'Mütze'], ['helmet', 'Helm'], ['skate', 'Freeride-Helm'], ['hood', 'Kapuze über Helm']] },
   goggleStyle: { label: 'Brillenform', items: [['cyl', 'Zylindrisch'], ['sphere', 'Sphärisch']] },
+  gogglePos: { label: 'Brille', items: [['auto', 'Automatisch'], ['eyes', 'Auf den Augen'], ['forehead', 'Auf der Stirn']] },
   lens: { label: 'Brillenglas', items: [['mirror', 'Verspiegelt'], ['iridium', 'Regenbogen'], ['smoke', 'Getönt']] },
   hands: { label: 'Hände', items: [['gloves', 'Handschuhe'], ['mittens', 'Fäustlinge']] },
   pack: { label: 'Rucksack', items: [['none', 'Ohne'], ['pack', 'Freeride-Rucksack']] },

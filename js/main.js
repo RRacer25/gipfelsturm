@@ -545,6 +545,8 @@ class Game {
       this.adaptResolution();
     }
 
+    // Brille in Menü und Vorschau auf der Stirn, damit das Gesicht zu sehen ist
+    this.model.relaxed = this.mode === 'menu' || this.mode === 'rider';
     if (this.mode === 'menu') {
       this.menuCam.update(dt);
       sk.animate(dt, NO_INPUT);
