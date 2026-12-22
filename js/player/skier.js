@@ -13,17 +13,18 @@ const UP = new THREE.Vector3(0, 1, 0);
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 const damp = (cur, target, lambda, dt) => target + (cur - target) * Math.exp(-lambda * dt);
+const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 
 export const PHYS = {
   // Reibung Ski/Schnee (gewachster Ski auf präparierter Piste ~0.035)
-  muPiste: 0.036,
-  muPowder: 0.085,
+  muPiste: 0.03,
+  muPowder: 0.08,
   // Luftwiderstand k = ½·ρ·cw·A / m  (aufrecht ~0.45 m², Hocke ~0.22 m², 80 kg)
-  dragNormal: 0.0042,
-  dragTuck: 0.0021,
+  dragNormal: 0.0033,
+  dragTuck: 0.00155,
   dragBrake: 0.0062,
   powderDrag: 0.010, // Schneewiderstand im Tiefschnee, wächst mit dem Tempo
-  maxSpeed: 38,
+  maxSpeed: 31, // ~112 km/h, darüber nur noch sanft
   // Kurven: Radius bei voller Aufkantung wächst mit dem Tempo, Querkraft ist begrenzt (sonst rutscht man)
   carveR0: 3,
   carveRv: 0.42,
@@ -34,7 +35,7 @@ export const PHYS = {
   gripPowder: 4.5,
   latMax0: 5, // max. Querbeschleunigung flach (m/s²)
   latMaxEdge: 17, // zusätzlich bei voller Aufkantung
-  carveEfficiency: 0.95,
+  carveEfficiency: 0.97,
   yawRate: 2.4, // Pfeiltasten: Gerät am Boden drehen (rad/s)
   jumpMin: 2.2,
   jumpMax: 3.9,
@@ -77,6 +78,8 @@ export class Skier {
     this.debris = [];
     this.colliderBuf = [];
     this.info = {};
+    this.info2 = {};
+    this.assist = 0.35; // Lenkhilfe 0..1 (Einstellung)
     this.tmp = { n: new THREE.Vector3(), f: new THREE.Vector3(), l: new THREE.Vector3(), a: new THREE.Vector3(), v: new THREE.Vector3() };
     this.vis = { crouch: 0.2, crouchVel: 0, roll: 0, yawOff: 0, pitchOff: 0, brake: 0, push: 0, tuck: 0, spinArms: 0, flipTuck: 0 };
     this.crash = { t: 0, q: new THREE.Quaternion(), w: new THREE.Vector3(), pos: new THREE.Vector3(), vel: new THREE.Vector3() };
@@ -96,7 +99,8 @@ export class Skier {
     const f = this.forward(this.tmp.f);
     this.vel.copy(f).multiplyScalar(speed);
     this.grounded = true;
-    this.air = { pitch: 0, spin: 0, pitchVel: 0, spinVel: 0, up: new THREE.Vector3(0, 1, 0) };
+    this.air = { pitch: 0, spin: 0, pitchVel: 0, spinVel: 0, up: new THREE.Vector3(0, 1, 0), time: 0, grab: 0 };
+    this.takeoffPos = this.pos.clone();
     this.charge = 0;
     this.grind = null;
     this.boosting = false;
@@ -183,7 +187,7 @@ export class Skier {
     const f = this.forward(this.tmp.f);
     const L = this.tmp.l.crossVectors(n, f).normalize(); // links
     const gear = this.gear;
-    if (this.wobble > 0) this.wobble = Math.max(0, this.wobble - dt);
+    if (this.wobble > 0) this.wobble = Math.max(0, this.wobble - dt * (1 + 1.5 * this.assist));
 
     // Hangabtrieb: Schwerkraft entlang der Hangneigung
     const a = this.tmp.a.set(0, -G * this.gravK, 0);
@@ -210,7 +214,8 @@ export class Skier {
 
     // Aufkanten: A/D kantet weich auf, loslassen kehrt flüssig in die Neutralstellung zurück
     const steer = input.steer || 0;
-    let edgeT = steer;
+    // schnell = feinfühliger: volle Aufkantung braucht bei hohem Tempo mehr Bewusstsein (Lenkhilfe verstärkt das)
+    let edgeT = steer * (1 - (0.12 + 0.25 * this.assist) * smooth(16, 32, speed));
     if (this.wobble > 0) edgeT += Math.sin(this.time * 17) * this.wobble * 0.5;
     this.edge = damp(this.edge, edgeT, steer ? PHYS.edgeIn : PHYS.edgeOut, dt);
     const edge = this.edge;
@@ -227,6 +232,7 @@ export class Skier {
     this.heading -= Math.sign(edge) * omega * dt;
     // Pfeiltasten: Ausrichtung des Geräts frei drehen (Querstellen, Switch, rückwärts)
     if (input.spin) this.heading -= input.spin * PHYS.yawRate * gear.yaw * dt;
+    this.applyAssist(v, vt, steer, input, dt);
 
     // Kanten-Grip: Querbewegung wird in Fahrtrichtung des Geräts umgelenkt, aber nur bis zur Haftgrenze
     this.forward(f);
@@ -244,7 +250,7 @@ export class Skier {
     const lost = Math.abs(vl) - Math.abs(vl2);
     // Sauberes Carven erhält das Tempo, Querrutschen vernichtet es
     const align = Math.abs(vf) / (Math.hypot(vf, vl) + 0.001);
-    const eff = PHYS.carveEfficiency * gear.carve * Math.pow(align, 6) * (input.brake > 0 ? 0.3 : 1);
+    const eff = PHYS.carveEfficiency * gear.carve * Math.pow(align, 4) * (input.brake > 0 ? 0.3 : 1);
     const oldT = Math.hypot(vf, vl);
     const dirBefore = Math.atan2(v.x, v.z);
     v.copy(f).multiplyScalar(vf).addScaledVector(L, vl2);
@@ -294,12 +300,56 @@ export class Skier {
       v.addScaledVector(n2, -into);
       // weiche Übergänge verlieren kaum Tempo, harte Knicks schon
       const ratio = Math.abs(into) / (before + 0.001);
-      if (ratio < 0.4) v.setLength(before * (1 - ratio * 0.15));
+      if (ratio < 0.4) v.setLength(before * (1 - ratio * 0.06));
       this.vis.crouchVel += Math.abs(into) * 0.6;
     } else {
       v.addScaledVector(n2, -into);
     }
     this.pos.copy(p);
+  }
+
+  // Lenkhilfe: hält Ski/Brett ruhig in Fahrtrichtung (auch rückwärts), richtet vor Schanzen sanft aus.
+  // Dreht nie von selbst um: große Abweichungen (Querstellen, Switch) bleiben, wie der Spieler sie will.
+  applyAssist(v, vt, steer, input, dt) {
+    const as = this.assist;
+    if (as <= 0 || vt < 3 || input.spin || input.brake > 0) return;
+    const vdir = Math.atan2(v.x, v.z);
+    let d = wrap(vdir - this.heading);
+    if (Math.abs(d) > Math.PI / 2) d = wrap(d - Math.PI); // rückwärts: am Heck ausrichten
+    if (!steer && Math.abs(d) < 0.6) this.heading += d * as * 2.5 * dt;
+    // Schanze voraus: auf ihre Achse ausrichten, wenn man ungefähr darauf zufährt
+    const look = 6 + vt * 0.4;
+    this.world.surface(this.pos.x + Math.sin(vdir) * look, this.pos.z + Math.cos(vdir) * look, this.info2);
+    const r = this.info2.ramp;
+    if (r && !r.facing && r.tx !== undefined) {
+      const dr = wrap(Math.atan2(r.tx, r.tz) - this.heading);
+      if (Math.abs(dr) < 0.45) this.heading += dr * as * 2 * dt;
+    }
+  }
+
+  // Für jeden Ski (bzw. das Brett): Höhe und Neigung, damit Spitze und Ende auf dem Schnee liegen.
+  // Die Gerade durch Spitze und Ende wird angehoben, wenn eine Kuppe in der Mitte höher ist.
+  measureContact(dt) {
+    const w = this.world;
+    const n = this.smoothNormal;
+    const yaw = this.heading + this.vis.brake * this.gear.brakeYaw * 0;
+    const fx = Math.sin(yaw), fz = Math.cos(yaw), lx = fz, lz = -fx;
+    const board = this.model.equip === 'board';
+    const lats = board ? [0] : [0.115, -0.115];
+    const L = board ? 0.72 : 0.7;
+    const plane = (x, z) => this.pos.y - (n.x * (x - this.pos.x) + n.z * (z - this.pos.z)) / n.y;
+    lats.forEach((lat, i) => {
+      const cx = this.pos.x + lx * lat, cz = this.pos.z + lz * lat;
+      const h = (k) => { const x = cx + fx * k, z = cz + fz * k; return w.surface(x, z) - plane(x, z); };
+      const t = h(L), b = h(-L), mid = h(0);
+      let dy = (t + b) / 2;
+      dy += Math.max(0, mid - dy); // Kuppe unter der Bindung: Ski liegt darauf
+      const pitch = clamp(Math.atan2(t - b, 2 * L), -0.35, 0.35);
+      const c = this.contact[i];
+      c.dy = damp(c.dy, clamp(dy, -0.18, 0.3), 30, dt);
+      c.pitch = damp(c.pitch, pitch, 30, dt);
+    });
+    if (board) this.contact[1].dy = this.contact[0].dy;
   }
 
   // ---------- Admin: Fliegen ----------
@@ -434,17 +484,19 @@ export class Skier {
     const small = air.time < 0.3;
     // Landung: Neigung zum Hang, Ausrichtung zur Fahrtrichtung (vorwärts oder Switch) und Aufprall quer zum Hang
     let quality;
-    if (small && tilt < 45 * DEG && eff < 40 * DEG && impact < 15) quality = 'clean';
-    else if (tilt < 14 * DEG && eff < 12 * DEG && impact < 11.5) quality = 'perfect';
-    else if (tilt < 34 * DEG && eff < 28 * DEG && impact < 14.5) quality = 'clean';
-    else if (tilt < 55 * DEG && eff < 50 * DEG && impact < 19) quality = 'sketchy';
+    // Beine federn ab: höhere Geschwindigkeit verträgt etwas mehr Aufprall
+    const tol = this.assist * 6 * DEG; // Lenkhilfe verzeiht kleine Fehler etwas mehr
+    if (small && tilt < 45 * DEG && eff < 40 * DEG && impact < 17) quality = 'clean';
+    else if (tilt < 16 * DEG && eff < 14 * DEG && impact < 13) quality = 'perfect';
+    else if (tilt < 36 * DEG + tol && eff < 30 * DEG + tol && impact < 17) quality = 'clean';
+    else if (tilt < 55 * DEG && eff < 50 * DEG && impact < 23) quality = 'sketchy';
     else quality = 'crash';
     if (air.grabbing && !small) quality = quality === 'perfect' ? 'clean' : quality === 'clean' ? 'sketchy' : quality;
     if (quality === 'crash' && this.cheat?.god) quality = 'sketchy';
     this.grounded = true;
     v.addScaledVector(n, -v.dot(n));
     if (quality === 'crash') {
-      const reason = impact >= 19 ? 'Zu harte Landung' : tilt >= 55 * DEG ? 'Auf dem Kopf gelandet' : 'Quer gelandet';
+      const reason = impact >= 23 ? 'Zu harte Landung' : tilt >= 55 * DEG ? 'Auf dem Kopf gelandet' : 'Quer gelandet';
       this.tricks.land('crash', this.time);
       this.doCrash(reason);
       return;
@@ -596,8 +648,16 @@ export class Skier {
     const list = w.colliders.query(this.pos.x, this.pos.z, 4, this.colliderBuf);
     for (const d of w.dynamic) if (d.active !== false) list.push(d);
     const ground = this.grounded && !this.grind ? this.pos.y : w.gridHeight(this.pos.x, this.pos.z);
+    let railDone = null;
     for (const c of list) {
       if (c.type === 'rail' && (this.grind || this.pos.y - ground > c.h - 0.15)) continue;
+      if (c.type === 'rail' && c.rail) {
+        // Rail als Stange (nicht als Kette von Kreisen): nur die Bewegung quer zur Stange zählt
+        if (railDone === c.rail) continue;
+        railDone = c.rail;
+        if (this.hitRailSide(c.rail)) return;
+        continue;
+      }
       const dx = this.pos.x - c.x, dz = this.pos.z - c.z;
       if (c.dome) { if (this.hitDome(c, dx, dz, ground)) return; continue; }
       const r = c.r + 0.32;
@@ -617,6 +677,27 @@ export class Skier {
       if (into > 0) { this.vel.x += nx * into * 1.2; this.vel.z += nz * into * 1.2; }
       this.hooks.onHit?.(c, into);
     }
+  }
+
+  // seitlich gegen ein Rail: frontal quer drauf = Sturz, sonst wird man abgelenkt und rutscht daran entlang
+  hitRailSide(r) {
+    const dx = this.pos.x - r.x0, dz = this.pos.z - r.z0;
+    const along = dx * r.dx + dz * r.dz;
+    const R = (r.style === 'box' ? 0.45 : 0.12) + 0.32;
+    // Anfang (Einstiegs-Keil) und Ende sind keine Wand: dort kommt man drauf bzw. fährt hinten runter
+    if (along < 0.5 || along > r.len) return false;
+    const ca = along;
+    const px = r.x0 + r.dx * ca, pz = r.z0 + r.dz * ca;
+    const ex = this.pos.x - px, ez = this.pos.z - pz;
+    const d = Math.hypot(ex, ez);
+    if (d > R) return false;
+    const nx = d > 1e-4 ? ex / d : r.dz, nz = d > 1e-4 ? ez / d : -r.dx;
+    const into = -(this.vel.x * nx + this.vel.z * nz);
+    if (into > 5.5) { this.hitObstacle({ type: 'rail', rail: r }, into); return true; }
+    this.pos.x = px + nx * R;
+    this.pos.z = pz + nz * R;
+    if (into > 0) { this.vel.x += nx * into * 1.05; this.vel.z += nz * into * 1.05; }
+    return false;
   }
 
   // Felsen sind flache Kuppen: Höhe hängt vom Abstand zur Mitte ab. Nur wer wirklich dagegen fährt, stürzt.
@@ -817,7 +898,14 @@ export class Skier {
     vis.yawOff = damp(vis.yawOff, 0, 7, dt);
     vis.pitchOff = damp(vis.pitchOff, 0, 9, dt);
 
+    // Bodenkontakt: Gelände unter Spitze/Ende jedes Skis relativ zur Fahrebene (kein Schweben, kein Einsinken)
+    const onSnow = this.grounded && !this.grind && (this.state === 'ride' || this.state === 'finished' || this.state === 'ready');
+    const contact = this.contact || (this.contact = [{ dy: 0, pitch: 0 }, { dy: 0, pitch: 0 }]);
+    if (onSnow) this.measureContact(dt);
+    else for (const c of contact) { c.dy = damp(c.dy, 0, 10, dt); c.pitch = damp(c.pitch, 0, 10, dt); }
     m.pose({
+      contact,
+      groundLean: onSnow ? vis.roll * (this.model.equip === 'board' ? 0.8 : 1) : 0,
       crouch: vis.crouch,
       tuck: vis.tuck,
       steer: clamp(this.edge * (this.grounded ? this.dirSign : 1), -1, 1),
@@ -857,7 +945,9 @@ export class Skier {
     const basis = new THREE.Matrix4().makeBasis(left, up, fwd);
     const q = new THREE.Quaternion().setFromRotationMatrix(basis);
     const pitch = (air ? this.air.pitch : 0) + vis.pitchOff;
-    const qr = new THREE.Quaternion().setFromEuler(new THREE.Euler(pitch, 0, vis.roll, 'XZY'));
+    // am Boden kippt nur der Körper (im Modell), nicht die Ski – sonst hebt die Kurvenlage die Ski vom Schnee
+    const rootRoll = onSnow ? 0 : vis.roll;
+    const qr = new THREE.Quaternion().setFromEuler(new THREE.Euler(pitch, 0, rootRoll, 'XZY'));
     q.multiply(qr);
     root.quaternion.copy(q);
     // um den Körperschwerpunkt drehen

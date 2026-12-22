@@ -608,6 +608,7 @@ export class UI {
     };
     seg('#setQuality', Object.entries(QUALITY).map(([k, q]) => [k, q.label]), 'quality');
     seg('#setTouch', [['auto', 'Automatisch'], ['an', 'An'], ['aus', 'Aus']], 'touchControls');
+    const tog = (id, key) => $(id).addEventListener('change', (e) => g.updateSettings({ [key]: e.target.checked }));
     const range = (id, key, fmt) => {
       $(id).addEventListener('input', (e) => {
         g.updateSettings({ [key]: parseFloat(e.target.value) }, true);
@@ -617,10 +618,11 @@ export class UI {
     };
     range('#setRes', 'resolution', (v) => ($('#setResVal').textContent = `${Math.round(v * 100)} %`));
     range('#setCamDist', 'cameraDistance');
+    range('#setAssist', 'steerAssist', (v) => ($('#setAssistVal').textContent = `${Math.round(v)} %`));
+    tog('#setBoost', 'boost');
     range('#setMaster', 'master');
     range('#setMusic', 'music');
     range('#setSfx', 'sfx');
-    const tog = (id, key) => $(id).addEventListener('change', (e) => g.updateSettings({ [key]: e.target.checked }));
     tog('#setSnow', 'snowfall');
     tog('#setFps', 'showFps');
     tog('#setShake', 'cameraShake');
@@ -635,6 +637,9 @@ export class UI {
     $('#setRes').value = s.resolution;
     $('#setResVal').textContent = `${Math.round(s.resolution * 100)} %`;
     $('#setCamDist').value = s.cameraDistance;
+    $('#setAssist').value = s.steerAssist;
+    $('#setAssistVal').textContent = `${Math.round(s.steerAssist)} %`;
+    $('#setBoost').checked = !!s.boost;
     $('#setMaster').value = s.master;
     $('#setMusic').value = s.music;
     $('#setSfx').value = s.sfx;

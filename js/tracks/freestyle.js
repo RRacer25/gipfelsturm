@@ -18,7 +18,7 @@ export default {
   terrain: {
     top: 560,
     grade(z) {
-      return 0.16 + 0.015 * Math.sin(z / 170) - 0.12 * bump(z, -80, 90) - 0.1 * bump(z, 1560, 80);
+      return 0.125 + 0.012 * Math.sin(z / 170) - 0.12 * bump(z, -80, 90) - 0.1 * bump(z, 1560, 80);
     },
     valleyWidth: 280,
     valleyRise: 110,
@@ -133,7 +133,7 @@ export default {
   start: { near: [0, -30] },
   finish: { near: [0, 1440] },
 
-  medals: { gold: 98, silver: 110, bronze: 128 },
+  medals: { gold: 77, silver: 86, bronze: 100 },
   challenges: [
     { type: 'score', value: 15000, label: '15.000 Punkte in einer Fahrt' },
     { type: 'grind', value: 6, label: '6 Sekunden auf Rails in einer Fahrt' },
