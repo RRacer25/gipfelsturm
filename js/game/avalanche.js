@@ -4,7 +4,8 @@
 import * as THREE from 'three';
 import { mulberry32 } from '../world/noise.js';
 
-const PUFFS = 70;
+const PUFFS = 96;
+const SPRAY = 40; // kleine, schnelle Pulverwolken direkt an der Front
 
 export class Avalanche {
   constructor(world, scene) {
@@ -26,15 +27,19 @@ export class Avalanche {
     this.group.add(this.dust);
     const rnd = mulberry32(77);
     this.puffs = [];
+    // Jede Wolke liegt vollständig HINTER der Front (Vorderkante = Front), damit Optik und Kollision übereinstimmen
     for (let i = 0; i < PUFFS; i++) {
-      const row = i % 3;
+      const spray = i < SPRAY;
+      const row = spray ? 0 : 1 + (i % 3);
+      const r = spray ? 1.6 + rnd() * 2.2 : 5 + rnd() * 6 + row * 1.5;
       this.puffs.push({
         lat: (rnd() * 2 - 1) * 95,
-        back: row * 7 + rnd() * 5,
-        r: 5 + rnd() * 6 + (row === 0 ? 0 : 3),
-        h: row * 5 + rnd() * 4,
+        back: spray ? rnd() * 1.5 : (row - 1) * 8 + rnd() * 6,
+        r,
+        h: spray ? rnd() * 1.5 : (row - 1) * 5 + rnd() * 4,
         ph: rnd() * 6.28,
-        sp: 0.6 + rnd() * 0.8,
+        sp: spray ? 2 + rnd() * 2 : 0.6 + rnd() * 0.8,
+        spray,
       });
     }
     this.m4 = new THREE.Matrix4();
@@ -57,15 +62,23 @@ export class Avalanche {
     this.s -= m;
   }
 
-  update(dt, playerProgress) {
+  // Gibt den Abstand Fahrer → sichtbare Front zurück (Meter, negativ = eingeholt).
+  // Mit Position: Abstand zur Frontebene (exakt wie gezeichnet), sonst über den Pistenfortschritt.
+  update(dt, playerProgress, pos = null) {
     this.t += dt;
-    const gap = playerProgress - this.s;
-    const desired = Math.max(22, 95 - this.t * 0.55);
-    const base = 13 + Math.min(10, this.t * 0.12);
-    this.speed = Math.min(36, Math.max(8, base + 0.3 * (gap - desired)));
+    const gapP = playerProgress - this.s;
+    const desired = Math.max(26, 95 - this.t * 0.5);
+    const base = 11 + Math.min(7, this.t * 0.1);
+    this.speed = Math.min(30, Math.max(7, base + 0.25 * (gapP - desired)));
     this.s += this.speed * dt;
     this.render();
-    return gap;
+    if (pos && this.front) {
+      const a = this.front;
+      const ahead = (pos.x - a.x) * a.tx + (pos.z - a.z) * a.tz;
+      const side = Math.abs((pos.x - a.x) * a.tz - (pos.z - a.z) * a.tx);
+      if (side < 100) return ahead;
+    }
+    return gapP;
   }
 
   render() {
@@ -77,11 +90,12 @@ export class Avalanche {
     const t = this.t;
     for (let i = 0; i < PUFFS; i++) {
       const f = this.puffs[i];
-      const x = a.x + nx * f.lat - a.tx * f.back;
-      const z = a.z + nz * f.lat - a.tz * f.back;
+      const r = f.r * (0.9 + 0.1 * Math.sin(t * f.sp * 3 + f.ph));
+      const back = f.back + r * 1.02; // Mittelpunkt so weit zurück, dass die Kugel die Front nicht überragt
+      const x = a.x + nx * f.lat - a.tx * back;
+      const z = a.z + nz * f.lat - a.tz * back;
       const g = w.surface(x, z);
-      const bob = Math.sin(t * f.sp * 2 + f.ph) * 1.2;
-      const r = f.r * (0.9 + 0.15 * Math.sin(t * f.sp * 3 + f.ph));
+      const bob = Math.sin(t * f.sp * 2 + f.ph) * (f.spray ? 0.5 : 1.2);
       this.v.set(x, g + f.h + r * 0.55 + bob, z);
       this.e.set(t * f.sp + f.ph, t * 0.3 * f.sp, 0);
       this.q.setFromEuler(this.e);
@@ -89,7 +103,7 @@ export class Avalanche {
       this.mesh.setMatrixAt(i, this.m4.compose(this.v, this.q, this.sc));
     }
     this.mesh.instanceMatrix.needsUpdate = true;
-    this.dust.position.set(a.x + a.tx * 4, w.surface(a.x, a.z) + 14, a.z + a.tz * 4);
+    this.dust.position.set(a.x - a.tx * 1.5, w.surface(a.x, a.z) + 14, a.z - a.tz * 1.5);
     this.dust.rotation.y = Math.atan2(a.tx, a.tz);
     this.front = a;
   }

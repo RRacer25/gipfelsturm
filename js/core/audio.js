@@ -131,6 +131,21 @@ export class AudioEngine {
     this.rumbleGain = c.createGain();
     this.rumbleGain.gain.value = 0;
     rumble.connect(rf).connect(this.rumbleGain).connect(this.sfx);
+    // Lawine nah: rauschender Pulverschnee und Brechen (Bandpass, langsam schwankend)
+    const hiss = this.loopSource(this.noise);
+    this.hissFilter = c.createBiquadFilter();
+    this.hissFilter.type = 'bandpass';
+    this.hissFilter.frequency.value = 700;
+    this.hissFilter.Q.value = 0.7;
+    const hLfo = c.createOscillator();
+    hLfo.frequency.value = 0.7;
+    const hLg = c.createGain();
+    hLg.gain.value = 260;
+    hLfo.connect(hLg).connect(this.hissFilter.frequency);
+    hLfo.start();
+    this.hissGain = c.createGain();
+    this.hissGain.gain.value = 0;
+    hiss.connect(this.hissFilter).connect(this.hissGain).connect(this.sfx);
     // Boost: Rauschen mit hellem Filter
     const boost = this.loopSource(this.noise);
     this.boostFilter = c.createBiquadFilter();
@@ -149,6 +164,7 @@ export class AudioEngine {
     this.grindGain.gain.setTargetAtTime(grind * 0.22, t, 0.03);
     this.grindFilter.frequency.setTargetAtTime(2600 + speed * 40, t, 0.1);
     this.rumbleGain.gain.setTargetAtTime(rumble * 0.9, t, 0.2);
+    this.hissGain.gain.setTargetAtTime(rumble * rumble * rumble * 0.35, t, 0.15);
     this.boostGain.gain.setTargetAtTime(boost * 0.16, t, 0.08);
     this.boostFilter.frequency.setTargetAtTime(1200 + speed * 45, t, 0.1);
   }

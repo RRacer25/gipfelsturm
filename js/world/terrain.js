@@ -3,6 +3,7 @@
 
 import * as THREE from 'three';
 import { clamp, smoothstep, Noise2D } from './noise.js';
+import { iceAt } from './world.js';
 
 const CHUNK = 64; // Zellen pro Kachel
 
@@ -78,6 +79,9 @@ export class TerrainRenderer {
         r = r * (1 - p) + 0.86 * p;
         g = g * (1 - p) + 0.895 * p;
         b = b * (1 - p) + 0.94 * p;
+        // Eis: glatter, bläulich-grauer Glanz auf der Piste
+        const ice = iceAt(w, x, z) * p;
+        r -= ice * 0.16; g -= ice * 0.1; b -= ice * 0.02;
         // Fels
         const rk = 0.21 + nn * 0.06, gk = 0.195 + nn * 0.05, bk = 0.19 + nn * 0.04;
         const rm = rock * (1 - p);

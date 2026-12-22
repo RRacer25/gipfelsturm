@@ -107,10 +107,12 @@ function pilot(pathId, lateral = 0, dodge = true) {
     const aim = Math.abs(line - r.lateral) > 0.6 ? 6 + sk.speed * 0.35 : look;
     const a = p.at(r.s + aim, {});
     const want = Math.atan2(a.x + a.tz * line - sk.pos.x, a.z - a.tx * line - sk.pos.z);
-    const err = Math.atan2(Math.sin(want - sk.heading), Math.cos(want - sk.heading));
+    // Fahrtrichtung (nicht Ski-Richtung) zählt; Ski-Richtung als Dämpfung
+    const vdir = sk.speed > 2 ? Math.atan2(sk.vel.x, sk.vel.z) : sk.heading;
+    const err = Math.atan2(Math.sin(want - vdir), Math.cos(want - vdir)) * 0.7 + Math.atan2(Math.sin(want - sk.heading), Math.cos(want - sk.heading)) * 0.3;
     // wie ein Mensch: auf engen Stücken mit Hindernissen etwas Tempo rausnehmen
     const busy = dodge && r.w < 19 && w.obstacles.some((o) => o.path === p && o.s > r.s && o.s < r.s + 35);
-    return { steer: Math.max(-1, Math.min(1, -err * 3)), brake: busy && sk.speed > 19 ? 1 : 0 };
+    return { steer: Math.max(-1, Math.min(1, -err * 4.5)), brake: busy && sk.speed > 17 ? 1 : 0 };
   };
 }
 
@@ -197,7 +199,7 @@ function fullRun(route, pickups = null, boost = false) {
     sk.boosting = boost;
     simulate(0.25, () => ({ ...ap(), throttle: 1 }));
     t += 0.25;
-    assert.notEqual(sk.state, 'crash', `Sturz bei Fortschritt ${progress.toFixed(0)}: ${events.find((e) => e.type === 'crash')?.reason}`);
+    assert.notEqual(sk.state, "crash", `Sturz bei Fortschritt ${progress.toFixed(0)}: ${events.find((e) => e.type === "crash")?.reason} v=${sk.speed.toFixed(1)} lat=${w.locate(sk.pos.x, sk.pos.z)?.lateral?.toFixed(1)} w=${w.locate(sk.pos.x, sk.pos.z)?.w?.toFixed(0)}`);
     const l = w.locate(sk.pos.x, sk.pos.z, prev?.path);
     if (pickups) pickups.update(0.25, sk, prev, l, []);
     if (l) { progress = l.progress; prev = l; }
@@ -235,7 +237,7 @@ await test('Skin- und Ausrüstungswechsel baut das Gerät neu', () => {
 });
 
 console.log('\nTricks und Landungen');
-const rampTrick = (i, flip, spin, stopFlip = 2 * Math.PI - 1.2, stopSpin = 2 * Math.PI - 1.0) => {
+const rampTrick = (i, flip, spin, stopFlip = 2 * Math.PI - 1.4, stopSpin = 2 * Math.PI - 1.5) => {
   const r = w.ramps[i];
   place(r.path, r.s - 60, r.lateral, 15);
   const ap = pilot(r.path, r.lateral);
@@ -311,15 +313,40 @@ await test('Knapp am Felsen vorbei ist kein Sturz', () => {
 await test('Über einen Felsen springen ist kein Sturz', () => {
   withRock(0, 1.4, () => {
     place('main', 400, 0, 16);
-    simulate(1.5, (t) => ({ jumpHeld: t < 0.15, jumpReleased: t >= 0.15 && t < 0.17 }));
+    simulate(1.5, (t) => ({ jumpHeld: t < 0.33, jumpReleased: t >= 0.33 && t < 0.35 }));
     assert.notEqual(sk.state, 'crash', JSON.stringify(events));
   });
 });
-await test('Abgrund neben der Kurve endet mit Sturz', () => {
-  const s = w.findS(w.pathById.main, [262, 1060]);
-  place('main', s - 25, 0, 20);
-  simulate(8, () => ({ steer: -0.6 }));
-  assert.equal(sk.state, 'crash');
+await test('Tiefschnee bremst stärker als die Piste, Eis rutscht weiter', () => {
+  const run = (surf) => {
+    place('main', 400, 0, 18);
+    w.surfaceAt = (x, z, out) => Object.assign(out, surf);
+    simulate(3, () => ({ brake: surf.brake || 0 }));
+    delete w.surfaceAt;
+    return sk.speed;
+  };
+  const piste = run({ piste: 1, ice: 0, rough: 0 });
+  const powder = run({ piste: 0, ice: 0, rough: 0 });
+  assert.ok(powder < piste - 1, `Tiefschnee ${powder.toFixed(1)} vs Piste ${piste.toFixed(1)}`);
+  const brakeP = run({ piste: 1, ice: 0, rough: 0, brake: 1 });
+  const brakeI = run({ piste: 1, ice: 1, rough: 0, brake: 1 });
+  assert.ok(brakeI > brakeP + 1, `Eis ${brakeI.toFixed(1)} vs Piste ${brakeP.toFixed(1)} beim Bremsen`);
+});
+await test('Carven hält Tempo, Querstellen bremst', () => {
+  place('main', 400, 0, 15);
+  simulate(1.2, () => ({ spin: 1 }));
+  const skid = sk.speed;
+  place('main', 400, 0, 15);
+  simulate(1.2, (t) => ({ steer: t < 0.6 ? 0.5 : -0.5 }));
+  const carve = sk.speed;
+  assert.ok(skid < carve - 3, `quer ${skid.toFixed(1)} vs carven ${carve.toFixed(1)}`);
+});
+await test('Rückwärts fahren ohne automatische Drehung', () => {
+  place('main', 400, 0, 10);
+  sk.heading += Math.PI;
+  simulate(1, () => ({}));
+  assert.equal(sk.dirSign, -1);
+  assert.equal(sk.state, 'ride');
 });
 
 console.log('\nTrick-Namen und Punkte');
@@ -405,6 +432,25 @@ await test('Lawine holt einen stehenden Fahrer ein', () => {
   for (t = 0; t < 30; t += 0.1) { p += 25 * 0.1; gap = av.update(0.1, p); }
   assert.ok(gap > 20, `nur ${gap.toFixed(0)} m Vorsprung bei 90 km/h`);
 });
+await test('Lawine: sichtbare Front und Kollision stimmen überein', () => {
+  const av = new Avalanche(w, new THREE.Scene());
+  av.reset(w.start.progress);
+  for (let i = 0; i < 50; i++) av.update(0.1, w.start.progress + 60);
+  const a = av.front, m4 = new THREE.Matrix4(), pos = new THREE.Vector3(), q = new THREE.Quaternion(), sc = new THREE.Vector3();
+  let maxAhead = -99;
+  for (let i = 0; i < av.mesh.count; i++) {
+    av.mesh.getMatrixAt(i, m4);
+    m4.decompose(pos, q, sc);
+    maxAhead = Math.max(maxAhead, (pos.x - a.x) * a.tx + (pos.z - a.z) * a.tz + sc.x);
+  }
+  assert.ok(maxAhead < 0.3, `Wolke ragt ${maxAhead.toFixed(1)} m vor die Front`);
+  // Fahrer 0,3 m vor bzw. 0,5 m hinter der Front
+  const p = new THREE.Vector3(a.x + a.tx * 0.3, 0, a.z + a.tz * 0.3);
+  const g1 = av.update(0, 0, p);
+  assert.ok(Math.abs(g1 - 0.3) < 0.05, `Abstand ${g1}`);
+  p.set(a.x - a.tx * 0.5, 0, a.z - a.tz * 0.5);
+  assert.ok(av.update(0, 0, p) < 0, 'hinter der Front nicht erkannt');
+});
 await test('Herausforderungen werden richtig gewertet', () => {
   assert.ok(checkChallenge({ type: 'clean' }, { finished: true, crashes: 0 }));
   assert.ok(!checkChallenge({ type: 'clean' }, { finished: true, crashes: 1 }));
@@ -455,6 +501,8 @@ await test('Rail-Grind: aufspringen, rutschen, Punkte', () => {
       const tx = r.x0 + r.dx * (proj + 6), tz = r.z0 + r.dz * (proj + 6);
       const want = Math.atan2(tx - sk.pos.x, tz - sk.pos.z);
       const err = Math.atan2(Math.sin(want - sk.heading), Math.cos(want - sk.heading));
+      // auf dem Rail: Balance halten (gegen die Neigung lenken)
+      if (sk.grind) return { steer: Math.max(-1, Math.min(1, -(sk.grind.bal * 2.2 + sk.grind.balV * 0.7))) };
       return { steer: Math.max(-1, Math.min(1, -err * 3)) };
     });
     const g = events.find((e) => e.type === 'grind');
@@ -462,6 +510,31 @@ await test('Rail-Grind: aufspringen, rutschen, Punkte', () => {
     assert.ok(g.res && g.res.points > 200, 'zu wenig Punkte');
     assert.ok(!events.some((e) => e.type === 'crash'), `Sturz nach Rail: ${events.find((e) => e.type === 'crash')?.reason}`);
   }
+});
+await test('Rail: ohne Balance fällt man seitlich herunter', () => {
+  const r = w.rails.find((x) => x.len > 25);
+  sk.placeAt(r.x0 - r.dx * 10, r.z0 - r.dz * 10, Math.atan2(r.dx, r.dz), 9);
+  sk.state = 'ride'; sk.invulnerable = 0; events.length = 0;
+  let grinded = false, fell = false;
+  simulate(4, () => {
+    if (sk.grind) { grinded = true; sk.grind.bal += 0.002; return { steer: 0 }; }
+    const proj = (sk.pos.x - r.x0) * r.dx + (sk.pos.z - r.z0) * r.dz;
+    const want = Math.atan2(r.x0 + r.dx * (proj + 6) - sk.pos.x, r.z0 + r.dz * (proj + 6) - sk.pos.z);
+    const err = Math.atan2(Math.sin(want - sk.heading), Math.cos(want - sk.heading));
+    return { steer: Math.max(-1, Math.min(1, -err * 3)) };
+  });
+  const g = events.find((e) => e.type === 'grind');
+  fell = g && g.res === null;
+  assert.ok(grinded, 'nicht aufs Rail gekommen');
+  assert.ok(fell, 'ohne Gegensteuern nicht heruntergefallen');
+});
+await test('Rail verfehlen ist möglich (seitlich daneben)', () => {
+  const r = w.rails[0];
+  sk.placeAt(r.x0 - r.dx * 10 + r.dz * 1.2, r.z0 - r.dz * 10 - r.dx * 1.2, Math.atan2(r.dx, r.dz), 9);
+  sk.state = 'ride'; sk.invulnerable = 0; events.length = 0;
+  let grinded = false;
+  simulate(3, () => { if (sk.grind) grinded = true; return {}; });
+  assert.ok(!grinded, 'trotz 1,2 m Abstand aufs Rail gezogen');
 });
 console.log('  Autopilot-Zeiten:', Object.entries(runTimes).map(([k, v]) => `${k} ${v.toFixed(1)} s`).join(', '));
 

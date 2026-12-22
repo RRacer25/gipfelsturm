@@ -768,8 +768,9 @@ export class SkierModel {
     // Ski: Bremsen dreht beide Ski quer, Pflug leicht
     if (!board) {
       const splay = (p.plow || 0) * 0.28;
-      this.skis[0].rotation.y = -splay;
-      this.skis[1].rotation.y = splay;
+      const cross = (p.cross || 0) * 0.2; // Spitzen leicht überkreuzt
+      this.skis[0].rotation.y = -splay - cross;
+      this.skis[1].rotation.y = splay + cross;
       this.skis[0].position.x = SKI_FOOT_X + splay * 0.25;
       this.skis[1].position.x = -SKI_FOOT_X - splay * 0.25;
     }

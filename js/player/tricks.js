@@ -139,7 +139,7 @@ export class TrickTracker {
   }
 
   // Rail-Grind: Punkte nach Zeit und Länge, zählt für die Kombo
-  grind(time, length, now) {
+  grind(time, length, now, style = '') {
     if (time < 0.25) return null;
     if (now - this.lastLandTime < 6) this.combo++;
     else this.combo = 1;
@@ -148,7 +148,7 @@ export class TrickTracker {
     this.score += points;
     this.lastLandTime = now;
     this.grindTime = (this.grindTime || 0) + time;
-    return { name: length > 14 ? 'Langer Rail-Grind' : 'Rail-Grind', points, mult, time, labels: [] };
+    return { name: style ? `${style}${length > 14 ? ' (lang)' : ''}` : length > 14 ? 'Langer Rail-Grind' : 'Rail-Grind', points, mult, time, labels: [] };
   }
 
   // Kombo verfällt nach einiger Zeit ohne Trick

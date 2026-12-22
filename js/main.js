@@ -22,7 +22,7 @@ import { Avalanche } from './game/avalanche.js';
 import { GhostRecorder, GhostPlayer } from './game/ghost.js';
 import { Progress, MODES, MEDAL_LABEL } from './game/progress.js';
 
-const QUALITY_LABEL = { perfect: 'Perfekt!', clean: 'Sauber', sketchy: 'Wackelig' };
+const QUALITY_LABEL = { perfect: 'Perfect!', clean: 'Good', sketchy: 'Bad' };
 
 class Game {
   constructor() {
@@ -414,7 +414,7 @@ class Game {
       onTakeoff: (jumped) => { this.audio.jump(jumped); },
       onLand: ({ quality, impact, result, small }) => {
         this.audio.land(impact, quality);
-        if (this.settings.cameraShake) this.chase.kick(Math.min(0.25, impact * 0.012));
+        if (this.settings.cameraShake) this.chase.kick(Math.min(0.12, impact * 0.006));
         if (!small || impact > 6) this.burstAtFeet(Math.min(40, 8 + impact * 2));
         if (result && this.mode === 'play') {
           const sub = `+${result.points.toLocaleString('de-DE')} · ${QUALITY_LABEL[quality] || ''}${result.mult > 1 ? ` · x${result.mult}` : ''}`;
@@ -436,12 +436,12 @@ class Game {
       },
       onCrash: (reason) => {
         this.audio.crash();
-        if (this.settings.cameraShake) this.chase.kick(0.3);
+        if (this.settings.cameraShake) this.chase.kick(0.15);
         this.burstAtFeet(50);
         if (this.race) { this.race.crashes++; this.race.near.clear(); }
         const ava = this.race?.mode === 'avalanche';
         const tip = ava ? 'Schnell wieder aufstehen …' : this.touchEnabled() ? 'Tippe ↶ für den letzten Checkpoint' : 'R drücken für den letzten Checkpoint';
-        this.ui.trick(reason, 'Gestürzt', 'bad', 2.2);
+        this.ui.trick('Crash', reason, 'bad', 2.2);
         this.ui.toast('Gestürzt', tip, 3.2);
       },
       onHit: () => this.audio.hit(),
@@ -684,8 +684,8 @@ class Game {
     if (this.cheatsActive()) r.cheated = true;
     if (r.mode === 'avalanche') {
       const prog = r.lastLoc ? r.lastLoc.progress : 0;
-      r.gap = this.avalanche.update(this.cheats.freezeAva ? 0 : dt, prog);
-      if (r.gap < 2.5) return this.caughtByAvalanche();
+      r.gap = this.avalanche.update(this.cheats.freezeAva ? 0 : dt, prog, sk.pos);
+      if (r.gap < 0.6) return this.caughtByAvalanche();
     }
     if (sk.state === 'crash') {
       r.crashTimer += dt;

@@ -511,7 +511,7 @@ export class World {
           for (const lat of lats) {
             const ds = (rnd() - 0.5) * 4;
             const b = p.at(s + ds, {});
-            const tree = rnd() < (pc.trees ?? 0.4);
+            rnd(); const tree = false; // keine Bäume mitten auf präparierten Pisten
             row.push({
               x: b.x + b.tz * lat, z: b.z - b.tx * lat,
               kind: tree ? 'tree' : 'rock',
@@ -706,6 +706,15 @@ export class World {
     return this.piste[fz * this.nx + fx] / 255;
   }
 
+  // Untergrund: präparierte Piste, vereiste Stellen auf der Piste, unebener Schnee abseits, sonst Tiefschnee
+  surfaceAt(x, z, out = {}) {
+    const p = this.pisteAt(x, z);
+    out.piste = p;
+    out.ice = iceAt(this, x, z) * p;
+    out.rough = (1 - p) * smoothstep(0.15, 0.45, this.noise2.get(x * 0.035, z * 0.035));
+    return out;
+  }
+
   inBounds(x, z, pad = 0) {
     return x > this.minX + pad && x < this.maxX - pad && z > this.minZ + pad && z < this.maxZ - pad;
   }
@@ -724,6 +733,13 @@ export class World {
     this.start = mk('main', t.start.near);
     this.finish = mk('main', t.finish.near);
   }
+}
+
+// Eisflächen: einzelne, klar begrenzte Flecken auf der Piste (Strecken können sie über track.ice abschalten)
+export function iceAt(w, x, z) {
+  const k = w.track.ice ?? 1;
+  if (!k) return 0;
+  return k * smoothstep(0.52, 0.6, w.noise2.get(x * 0.011 + 40, z * 0.011 - 17));
 }
 
 function boxBlur(src, r) {
