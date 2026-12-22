@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { Noise2D, mulberry32, clamp, smoothstep, lerp } from './noise.js';
 import { rampProfile, rampTaper } from './world.js';
+import { PisteProps } from './props.js';
 
 const TILE = 160; // Kachelgröße für instanzierte Bäume
 
@@ -22,14 +23,16 @@ export class Scenery {
     this.buildSky();
     this.buildLights();
     this.buildPanorama();
+    // Pistenausstattung (Stangen, Schilder, Netze, Kanonen, Hütten, Start/Ziel, Fahnen): props.js.
+    // Vor Bäumen und Felsen, damit diese die freigehaltenen Plätze meiden.
+    this.props = new PisteProps(this);
+    this.props.build((label) => textTexture(label, '#ff4b2b', '#ffffff'));
     this.buildTrees();
     this.buildRocks();
     this.buildRamps();
     this.buildRails();
     this.buildTunnels();
-    this.buildMarkers();
     this.buildGates();
-    this.buildFences();
     this.buildSigns();
     this.buildProps();
     this.buildLift();
@@ -270,6 +273,7 @@ export class Scenery {
           else if (e < 18) dens = Math.max(dens, 0.55 * (1 - smoothstep(treeLine - 80, treeLine + 40, h)) * (1 - smoothstep(0.35, 0.62, slope)));
         }
         if (rnd() > dens) continue;
+        if (e < 60 && this.props?.blocked(px, pz, 1)) continue;
         cands.push([px, h, pz, e, rnd() < 0.55 ? 0 : 1, 0.7 + rnd() * 0.75, rnd() * Math.PI * 2, rnd()]);
       }
     }
@@ -392,6 +396,7 @@ export class Scenery {
       const k = this.cellIndex(x, z);
       const e = w.edge[k];
       if (e < 3) continue;
+      if (e < 60 && this.props?.blocked(x, z, 2)) continue;
       const slope = this.slopeAt(x, z);
       const p = slope > 0.18 ? 0.9 : e < 40 ? 0.08 : 0.04;
       if (rnd() > p) continue;
@@ -603,135 +608,29 @@ export class Scenery {
     }
   }
 
-  // ---------- Pistenmarkierungen ----------
-  buildMarkers() {
-    const w = this.world;
-    const colors = { blau: '#1e6ad6', rot: '#d7262e', schwarz: '#151515' };
-    const geo = new THREE.CylinderGeometry(0.05, 0.05, 1.6, 5);
-    geo.translate(0, 0.8, 0);
-    for (const p of w.paths) {
-      if (p.def.hidden || p.def.offpiste) continue; // versteckte und freie Wege sind nicht markiert
-      const list = [];
-      const every = p.parent ? 30 : 45;
-      for (let s = 20; s < p.length - 10; s += every) {
-        const a = p.at(s, {});
-        for (const sgn of [-1, 1]) {
-          const l = sgn * (a.w / 2 + 1.2);
-          const x = a.x + a.tz * l, z = a.z - a.tx * l;
-          list.push([x, w.surface(x, z) - 0.1, z]);
-        }
-      }
-      const mat = new THREE.MeshLambertMaterial({ color: colors[p.def.difficulty] || '#d7262e' });
-      const im = new THREE.InstancedMesh(geo, mat, list.length);
-      const m4 = new THREE.Matrix4();
-      list.forEach(([x, y, z], i) => im.setMatrixAt(i, m4.makeTranslation(x, y, z)));
-      im.computeBoundingSphere();
-      this.group.add(im);
-    }
-  }
-
-  // ---------- Tore: Start, Checkpoints, Ziel ----------
+  // ---------- Tore: Bögen baut props.js; hier die Banden im Zielbereich ----------
   buildGates() {
     const w = this.world;
-    this.gateMeshes = [];
-    const arch = (g, label, color, accent) => {
-      const grp = new THREE.Group();
-      const half = g.w / 2 + 1.5;
-      const nx = g.tz, nz = -g.tx;
-      const pillarH = 6.5;
-      const pmat = new THREE.MeshLambertMaterial({ color });
-      for (const sgn of [-1, 1]) {
-        const x = g.x + nx * half * sgn, z = g.z + nz * half * sgn;
-        const y = w.surface(x, z);
-        const pil = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 0.8, pillarH, 10), pmat);
-        pil.position.set(x, y + pillarH / 2, z);
-        pil.castShadow = this.quality.shadows;
-        grp.add(pil);
-        w.colliders.add({ x, z, r: 0.9, h: pillarH, type: 'post' });
-      }
-      const yTop = Math.max(w.surface(g.x + nx * half, g.z + nz * half), w.surface(g.x - nx * half, g.z - nz * half)) + pillarH;
-      const len = half * 2;
-      const tex = textTexture(label, color, accent);
-      const bannerMat = new THREE.MeshLambertMaterial({ map: tex });
-      const banner = new THREE.Mesh(new THREE.BoxGeometry(len, 1.8, 0.6), [pmat, pmat, pmat, pmat, bannerMat, bannerMat]);
-      banner.position.set(g.x, yTop - 0.6, g.z);
-      banner.rotation.y = Math.atan2(nx, nz) + Math.PI / 2;
-      grp.add(banner);
-      this.group.add(grp);
-      return grp;
-    };
-    w.checkpoints.forEach((c, i) => {
-      this.gateMeshes.push(arch(c, `CHECKPOINT ${i + 1}`, '#ff4b2b', '#ffffff'));
-    });
-    const sg = w.pathById.main.at(w.start.s + 9, {});
-    arch({ ...w.start, ...sg }, 'START', '#ff4b2b', '#ffffff');
-    arch(w.finish, 'ZIEL', '#ff4b2b', '#ffffff');
-    // Starthütte
-    const s = w.start;
-    const hut = new THREE.Group();
-    const wood = new THREE.MeshLambertMaterial({ color: '#7a5236' });
-    const roof = new THREE.MeshLambertMaterial({ color: '#eef3fa' });
-    const back = s.s - 14;
-    const a = w.pathById.main.at(Math.max(0, back), {});
-    const hx = a.x + a.tz * 9, hz = a.z - a.tx * 9;
-    const hy = w.surface(hx, hz);
-    const body = new THREE.Mesh(new THREE.BoxGeometry(6, 3.4, 5), wood);
-    body.position.set(hx, hy + 1.6, hz);
-    const rf = new THREE.Mesh(new THREE.ConeGeometry(4.8, 2.2, 4), roof);
-    rf.position.set(hx, hy + 4.4, hz);
-    rf.rotation.y = Math.PI / 4;
-    body.castShadow = rf.castShadow = this.quality.shadows;
-    hut.add(body, rf);
-    hut.rotation.y = 0;
-    this.group.add(hut);
-    w.colliders.add({ x: hx, z: hz, r: 3.4, h: 4, type: 'post' });
-    // Zielbereich: Banden
+    this.gateMeshes = this.props?.gateMeshes || [];
+    // Zielbereich: Banden (instanziert)
     const f = w.finish;
     const bandMat = new THREE.MeshLambertMaterial({ map: textTexture(`${w.track.name.toUpperCase()}  ·  ZIEL  ·  ${w.track.name.toUpperCase()}`, '#ffffff', '#1d2733', 1024, 64) });
     const main = w.pathById.main;
+    const bands = [];
     for (const sgn of [-1, 1]) {
       for (let s2 = f.s + 6; s2 < Math.min(main.length - 4, f.s + 90); s2 += 6) {
         const p = main.at(s2, {});
         const l = sgn * (p.w / 2 + 0.5);
         const x = p.x + p.tz * l, z = p.z - p.tx * l;
-        const band = new THREE.Mesh(new THREE.BoxGeometry(6, 1, 0.15), bandMat);
-        band.position.set(x, w.surface(x, z) + 0.5, z);
-        band.rotation.y = Math.atan2(p.tx, p.tz) + Math.PI / 2;
-        this.group.add(band);
+        bands.push([x, w.surface(x, z) + 0.5, z, Math.atan2(p.tx, p.tz) + Math.PI / 2]);
       }
     }
-  }
-
-  // ---------- Zäune am Abgrund ----------
-  buildFences() {
-    const w = this.world;
-    for (const fd of w.track.fences || []) {
-      const p = w.pathById[fd.path];
-      const s0 = w.findS(p, fd.from), s1 = w.findS(p, fd.to);
-      const pts = [];
-      for (let s = s0; s <= s1; s += 3) {
-        const a = p.at(s, {});
-        const l = fd.side * (a.w / 2 + 2.2);
-        const x = a.x + a.tz * l, z = a.z - a.tx * l;
-        pts.push([x, w.gridHeight(x, z), z]);
-      }
-      const postGeo = new THREE.CylinderGeometry(0.05, 0.05, 1.5, 4);
-      postGeo.translate(0, 0.75, 0);
-      const posts = new THREE.InstancedMesh(postGeo, new THREE.MeshLambertMaterial({ color: '#333' }), pts.length);
-      const m4 = new THREE.Matrix4();
-      pts.forEach(([x, y, z], i) => posts.setMatrixAt(i, m4.makeTranslation(x, y, z)));
-      posts.computeBoundingSphere();
-      this.group.add(posts);
-      const pos = [];
-      for (let i = 0; i < pts.length - 1; i++) {
-        const [x0, y0, z0] = pts[i], [x1, y1, z1] = pts[i + 1];
-        pos.push(x0, y0 + 0.2, z0, x1, y1 + 0.2, z1, x0, y0 + 1.4, z0, x1, y1 + 0.2, z1, x1, y1 + 1.4, z1, x0, y0 + 1.4, z0);
-      }
-      const geo = new THREE.BufferGeometry();
-      geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-      geo.computeVertexNormals();
-      const net = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ color: '#ff5a1f', side: THREE.DoubleSide, transparent: true, opacity: 0.85 }));
-      this.group.add(net);
+    if (bands.length) {
+      const im = new THREE.InstancedMesh(new THREE.BoxGeometry(6, 1, 0.15), bandMat, bands.length);
+      const m4 = new THREE.Matrix4(), qt = new THREE.Quaternion(), one = new THREE.Vector3(1, 1, 1), ps = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
+      bands.forEach(([x, y, z, r], i) => im.setMatrixAt(i, m4.compose(ps.set(x, y, z), qt.setFromAxisAngle(up, r), one)));
+      im.computeBoundingSphere();
+      this.group.add(im);
     }
   }
 
@@ -755,11 +654,9 @@ export class Scenery {
     }
   }
 
-  // ---------- Pistenausstattung: Schneekanonen (aus), Sicherheitsnetze in Kurven, Warnschilder vor Sprüngen, Hütte ----------
-  // Alles steht am Pistenrand oder daneben, nie mitten auf der Fahrfläche.
+  // ---------- Warnschilder vor Stufen und großen Sprüngen (übrige Ausstattung: props.js) ----------
   buildProps() {
     const w = this.world;
-    const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(1, 1, 1), v = new THREE.Vector3();
     const lam = (c) => new THREE.MeshLambertMaterial({ color: c });
     const edgePt = (p, s, side, off) => {
       const a = p.at(s, {});
@@ -767,67 +664,6 @@ export class Scenery {
       const x = a.x + a.tz * l, z = a.z - a.tx * l;
       return { x, z, y: w.gridHeight(x, z), a };
     };
-    const freeAt = (p, s) => !w.ramps.some((r) => r.path === p.id && s > r.s - 15 && s < r.s + r.total + 25) && !w.rails.some((r) => r.path === p && s > r.s0 - 10 && s < r.s1 + 10);
-    // Schneekanonen: gepolsterter Mast mit Kanone, ausgeschaltet
-    const cannons = [];
-    for (const p of w.paths) {
-      if (p.def.hidden || p.def.offpiste) continue;
-      let side = 1;
-      for (let s = 90; s < p.length - 60; s += p.parent ? 260 : 170) {
-        if (!freeAt(p, s)) continue;
-        cannons.push(edgePt(p, s, side, 2.6));
-        side = -side;
-      }
-    }
-    if (cannons.length) {
-      const mast = new THREE.CylinderGeometry(0.09, 0.11, 4, 6); mast.translate(0, 2, 0);
-      const pad = new THREE.CylinderGeometry(0.32, 0.32, 1.6, 10); pad.translate(0, 0.8, 0);
-      const barrel = new THREE.CylinderGeometry(0.32, 0.42, 1.1, 10); barrel.rotateX(Math.PI / 2 - 0.5); barrel.translate(0, 4.1, 0.35);
-      const parts = [[mast, lam('#6c747e')], [pad, lam('#1d5fd0')], [barrel, lam('#e9edf1')]];
-      for (const [g, m] of parts) {
-        const im = new THREE.InstancedMesh(g, m, cannons.length);
-        cannons.forEach((c, i) => {
-          q.setFromAxisAngle(v.set(0, 1, 0), Math.atan2(-c.a.tx, -c.a.tz) + 0.6);
-          im.setMatrixAt(i, m4.compose(v.set(c.x, c.y - 0.05, c.z), q, sc));
-        });
-        im.castShadow = this.quality.shadows;
-        im.computeBoundingSphere();
-        this.group.add(im);
-      }
-      for (const c of cannons) w.colliders.add({ x: c.x, z: c.z, r: 0.35, h: 4.5, type: 'post' });
-    }
-    // Sicherheitsnetze außen an engen Kurven der Hauptpisten
-    const netMat = new THREE.MeshLambertMaterial({ color: '#ff5a1f', side: THREE.DoubleSide, transparent: true, opacity: 0.8 });
-    const netPos = [];
-    for (const p of w.paths) {
-      if (p.def.hidden || p.def.offpiste) continue;
-      let run = null;
-      const flush = () => {
-        if (run && run.pts.length >= 6) {
-          for (let i = 0; i < run.pts.length - 1; i++) {
-            const a = run.pts[i], b = run.pts[i + 1];
-            netPos.push(a.x, a.y + 0.15, a.z, b.x, b.y + 0.15, b.z, a.x, a.y + 1.5, a.z, b.x, b.y + 0.15, b.z, b.x, b.y + 1.5, b.z, a.x, a.y + 1.5, a.z);
-          }
-        }
-        run = null;
-      };
-      for (let s = 10; s < p.length - 12; s += 3) {
-        const a = p.at(s, {}), b = p.at(s + 10, {});
-        const turn = (b.tx - a.tx) * a.tz - (b.tz - a.tz) * a.tx; // >0: Kurve zur +lateral-Seite
-        if (Math.abs(turn) > 0.075) {
-          const side = -Math.sign(turn); // außen
-          if (!run || run.side !== side) { flush(); run = { side, pts: [] }; }
-          run.pts.push(edgePt(p, s, side, 2.2));
-        } else flush();
-      }
-      flush();
-    }
-    if (netPos.length) {
-      const geo = new THREE.BufferGeometry();
-      geo.setAttribute('position', new THREE.Float32BufferAttribute(netPos, 3));
-      geo.computeVertexNormals();
-      this.group.add(new THREE.Mesh(geo, netMat));
-    }
     // Warnschilder vor Stufen und großen Sprüngen
     const warnTex = textTexture('!', '#ffd400', '#111', 128, 128);
     const signMat = new THREE.MeshLambertMaterial({ map: warnTex });
@@ -850,31 +686,6 @@ export class Scenery {
         this.group.add(g);
       }
     }
-    // Berghütte neben der Hauptpiste (etwa auf halber Strecke)
-    const main = w.pathById.main;
-    if (main && !w.track.noHut) {
-      let s = main.length * 0.42;
-      while (!freeAt(main, s) && s < main.length * 0.6) s += 10;
-      const e = edgePt(main, s, 1, 14);
-      const hut = new THREE.Group();
-      const wood = lam('#7a4a2c'), roofM = lam('#f2f5f8'), dark = lam('#2a1d14');
-      const base = new THREE.Mesh(new THREE.BoxGeometry(7, 3.2, 5.5), wood);
-      base.position.y = 1.2;
-      const roof = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 4.8, 2.4, 4, 1), roofM);
-      roof.rotation.y = Math.PI / 4;
-      roof.scale.set(1.15, 1, 0.9);
-      roof.position.y = 4;
-      const door = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.9, 0.1), dark);
-      door.position.set(0, 0.95, 2.8);
-      const win = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.8, 0.1), lam('#ffd27a'));
-      win.position.set(2, 1.8, 2.8);
-      hut.add(base, roof, door, win);
-      hut.traverse((o) => { if (o.isMesh) { o.castShadow = this.quality.shadows; o.receiveShadow = true; } });
-      hut.position.set(e.x, e.y - 0.4, e.z);
-      hut.rotation.y = Math.atan2(-e.a.tz, e.a.tx);
-      this.group.add(hut);
-      w.colliders.add({ x: e.x, z: e.z, r: 3.6, h: 5, type: 'post' });
-    }
   }
 
   // ---------- Sessellift ----------
@@ -885,28 +696,31 @@ export class Scenery {
     const [x0, z0] = L.from, [x1, z1] = L.to;
     const dist = Math.hypot(x1 - x0, z1 - z0);
     const n = Math.ceil(dist / 110);
-    const towerMat = new THREE.MeshLambertMaterial({ color: '#8d99a6' });
     const tops = [];
     const dirx = (x1 - x0) / dist, dirz = (z1 - z0) / dist;
     const ang = Math.atan2(dirx, dirz);
+    const h = 11;
+    // Stütze mit Querträger und Schaumstoffpolster am Fuß, alle Stützen in einem InstancedMesh
+    const towerGeo = mergeGeometries([
+      paint(new THREE.CylinderGeometry(0.35, 0.5, h, 8).translate(0, h / 2, 0), () => [0.27, 0.32, 0.38]),
+      paint(new THREE.BoxGeometry(5, 0.35, 0.35).translate(0, h, 0), () => [0.27, 0.32, 0.38]),
+      paint(new THREE.CylinderGeometry(0.78, 0.82, 2.3, 12).translate(0, 1.0, 0), () => [0.07, 0.2, 0.62]),
+      paint(new THREE.CylinderGeometry(0.8, 0.8, 0.22, 12).translate(0, 1.75, 0), () => [0.9, 0.92, 0.95]),
+      paint(new THREE.CylinderGeometry(0.8, 0.8, 0.22, 12).translate(0, 0.45, 0), () => [0.9, 0.92, 0.95]),
+    ]);
+    const towers = new THREE.InstancedMesh(towerGeo, new THREE.MeshLambertMaterial({ vertexColors: true }), n + 1);
+    const tm = new THREE.Matrix4(), tq = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), ang), tone = new THREE.Vector3(1, 1, 1);
     for (let i = 0; i <= n; i++) {
       const f = i / n;
       const x = lerp(x0, x1, f), z = lerp(z0, z1, f);
       const y = w.gridHeight(x, z);
-      const h = 11;
-      const t = new THREE.Group();
-      const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.5, h, 8), towerMat);
-      mast.position.y = h / 2;
-      const arm = new THREE.Mesh(new THREE.BoxGeometry(5, 0.35, 0.35), towerMat);
-      arm.position.y = h;
-      t.add(mast, arm);
-      t.position.set(x, y, z);
-      t.rotation.y = ang;
-      mast.castShadow = this.quality.shadows;
-      this.group.add(t);
-      tops.push(new THREE.Vector3(x, y + h - 0.3, z));
-      w.colliders.add({ x, z, r: 0.7, h, type: 'post' });
+      towers.setMatrixAt(i, tm.compose(new THREE.Vector3(x, y - 0.3, z), tq, tone));
+      tops.push(new THREE.Vector3(x, y + h - 0.6, z));
+      w.colliders.add({ x, z, r: 0.85, h, type: 'post' });
     }
+    towers.castShadow = this.quality.shadows;
+    towers.computeBoundingSphere();
+    this.group.add(towers);
     const perp = new THREE.Vector3(dirz, 0, -dirx);
     const cablePts = [[], []];
     tops.forEach((p) => {
@@ -915,9 +729,10 @@ export class Scenery {
     });
     // Seil als dünne Röhre (eine 1-Pixel-Linie war kaum zu sehen; die Sessel wirkten dann wie schwebende Felsen)
     const cableMat = new THREE.MeshLambertMaterial({ color: '#2a2f36' });
-    cablePts.forEach((pts) => {
+    const curves = cablePts.map((pts) => {
       const curve = new THREE.CatmullRomCurve3(pts, false, 'centripetal');
       this.group.add(new THREE.Mesh(new THREE.TubeGeometry(curve, Math.min(400, pts.length * 3), 0.11, 4, false), cableMat));
+      return curve;
     });
     // Sessel
     const chairGeo = mergeGeometries([
@@ -930,23 +745,17 @@ export class Scenery {
     im.frustumCulled = false;
     this.group.add(im);
     const m4 = new THREE.Matrix4(), qt = new THREE.Quaternion(), one = new THREE.Vector3(1, 1, 1), tmp = new THREE.Vector3();
-    const sample = (pts, f, out) => {
-      const segs = pts.length - 1;
-      const x = clamp(f, 0, 0.99999) * segs;
-      const i = Math.floor(x);
-      const t = x - i;
-      out.lerpVectors(pts[i], pts[i + 1], t);
-      out.y -= Math.sin(t * Math.PI) * 1.8; // Seildurchhang
-      return out;
-    };
+    // Sessel hängen direkt am sichtbaren Seil (vorher eigener Durchhang -> schwebten unter dem Seil)
+    const sample = (curve, f, out) => curve.getPoint(clamp(f, 0, 1), out);
+    const up = new THREE.Vector3(0, 1, 0);
     this.animated.push((dt, time) => {
       let k = 0;
       for (let side = 0; side < 2; side++) {
-        qt.setFromAxisAngle(new THREE.Vector3(0, 1, 0), ang + (side ? Math.PI : 0));
+        qt.setFromAxisAngle(up, ang + (side ? Math.PI : 0));
         for (let c = 0; c < chairsPerSide; c++) {
           let f = (c / chairsPerSide + time * (2.2 / dist)) % 1;
           if (side) f = 1 - f;
-          sample(cablePts[side], f, tmp);
+          sample(curves[side], f, tmp);
           im.setMatrixAt(k++, m4.compose(tmp, qt, one));
         }
       }

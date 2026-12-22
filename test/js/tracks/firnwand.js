@@ -15,7 +15,7 @@ export default {
   subtitle: 'Hochalpine Abfahrt · 4,7 km',
   difficulty: 'schwarz',
   description:
-    'Vom Gipfelgrat durch Felsblöcke hinab auf weite Firnfelder, dann zwei Steilwände entlang der Klamm und ein langes, fließendes Auslaufen bis in den Zirbenwald.',
+    'Vom Gipfelgrat durch Felsblöcke hinab auf weite Firnfelder, durch ein Felstor in zwei Steilwände entlang der Klamm und ein langes, fließendes Auslaufen mit Direttissima und Wellen-Rhythmus bis in den Zirbenwald.',
   seed: 9137,
   timeOfDay: 'abend',
   bounds: { minX: -500, maxX: 500, minZ: -200, maxZ: 4450 },
@@ -47,6 +47,8 @@ export default {
       { type: 'drop', x: -95, z: 200, rx: 26, rz: 70, depth: 14 },
       // Graben im Wald neben dem Zirbenpfad
       { type: 'drop', x: 118, z: 3620, rx: 24, rz: 60, depth: 10 },
+      // Mulde im Pulverhang
+      { type: 'drop', x: 72, z: 410, rx: 38, rz: 75, depth: 6 },
     ],
   },
 
@@ -73,11 +75,15 @@ export default {
         [40, 4040, 38], [30, 4170, 44], [20, 4300, 50],
       ],
       profile: [
-        // Firnfelder: zwei Kicker mit Landehang
+        // Firnfelder: zwei Kicker mit Landehang, überhöhte S-Kurven
         { type: 'step', near: [85, 610], offset: 11, drop: 2.4, length: 22 },
+        { type: 'bank', near: [112, 680], length: 130, bank: 0.13 },
+        { type: 'bank', near: [-80, 1080], length: 130, bank: 0.13 },
         { type: 'step', near: [-64, 1350], offset: 11, drop: 2.4, length: 22 },
         // Wellen vor der ersten Wand
         { type: 'rollers', near: [5, 1450], length: 90, amp: 0.9, wave: 22 },
+        // erste Steilwand: überhöhte Kurve
+        { type: 'bank', near: [48, 1660], length: 130, bank: 0.13 },
         // Klammsprung am Ende des Zwischenbodens
         { type: 'step', near: [25, 2215], offset: 14, drop: 5, length: 40 },
         // Steilkurve unten an der zweiten Wand
@@ -86,19 +92,43 @@ export default {
         { type: 'step', near: [70, 3090], offset: 10, drop: 2.2, length: 22 },
         { type: 'rollers', near: [60, 3440], length: 110, amp: 0.8, wave: 20 },
         { type: 'step', near: [-60, 3700], offset: 10, drop: 2.2, length: 22 },
+        // Rhythmus-Teil: Wellen mit wechselnden Steilkurven
+        { type: 'rollers', near: [28, 3965], length: 150, amp: 0.8, wave: 20 },
+        { type: 'bank', near: [28, 3965], offset: 0, length: 40, bank: 0.17, dir: 1 },
+        { type: 'bank', near: [28, 3965], offset: 37, length: 40, bank: 0.17, dir: -1 },
+        { type: 'bank', near: [28, 3965], offset: 74, length: 40, bank: 0.17, dir: 1 },
+        { type: 'bank', near: [28, 3965], offset: 111, length: 40, bank: 0.17, dir: -1 },
       ],
     },
     {
-      // unpräparierter Tiefschnee quer über die Firnfelder
+      // unpräparierter Tiefschnee: vom Grat rechts hinab über die Firnfelder
       id: 'pulver',
       name: 'Pulverhang',
       difficulty: 'schwarz',
       offpiste: true,
       margin: 18,
-      from: [10, 480],
-      to: [-10, 980],
-      points: [[15, 570, 22], [45, 650, 26], [20, 730, 28], [50, 810, 26], [25, 900, 22]],
-      profile: [{ type: 'rollers', near: [30, 700], length: 120, amp: 1.0, wave: 20 }],
+      from: [55, 110],
+      to: [70, 880],
+      points: [
+        [95, 190, 20], [100, 280, 22], [75, 370, 24], [60, 450, 24], [95, 530, 24],
+        [150, 610, 26], [170, 700, 26], [150, 800, 22],
+      ],
+      profile: [
+        // Kissenstufe unter der Mulde, dann lange Wellen
+        { type: 'step', near: [65, 480], offset: 0, drop: 1.6, length: 10 },
+        { type: 'rollers', near: [150, 610], length: 150, amp: 1.2, wave: 18 },
+      ],
+    },
+    {
+      // Abkürzung: direkte Linie links am Auslauf-Bogen vorbei, Absprung über eine Geländekante
+      id: 'direkt',
+      name: 'Direttissima',
+      difficulty: 'schwarz',
+      margin: 10,
+      from: [-50, 2800],
+      to: [-70, 3660],
+      points: [[-62, 2930, 14], [-70, 3060, 14], [-78, 3190, 14], [-85, 3320, 14], [-92, 3450, 14], [-88, 3560, 14]],
+      profile: [{ type: 'step', near: [-74, 3120], offset: 0, drop: 3.0, length: 18 }],
     },
     {
       id: 'kicker',
@@ -111,8 +141,8 @@ export default {
       profile: [
         { type: 'step', near: [40, 1000], offset: 10, drop: 2.0, length: 20 },
         { type: 'step', near: [22, 1100], offset: 10, drop: 2.2, length: 22 },
-        { type: 'step', near: [9, 1200], offset: 11, drop: 2.4, length: 24 },
-        { type: 'rollers', near: [5, 1300], length: 80, amp: 0.9, wave: 18 },
+        { type: 'step', near: [7, 1235], offset: 11, drop: 2.4, length: 24 },
+        { type: 'rollers', near: [3, 1325], length: 60, amp: 0.9, wave: 18 },
       ],
     },
     {
@@ -157,9 +187,10 @@ export default {
     { path: 'main', near: [25, 2215], lateral: 0, length: 8, lip: 16, width: 10, style: 'wood' },
     { path: 'main', near: [70, 3090], lateral: 1.5, length: 6, lip: 16, width: 7, style: 'snow' },
     { path: 'main', near: [-60, 3700], lateral: -1.5, length: 6, lip: 16, width: 7, style: 'snow' },
+    { path: 'direkt', near: [-74, 3120], lateral: 0, length: 6, lip: 16, width: 7, style: 'snow' },
     { path: 'kicker', near: [40, 1000], lateral: 0, length: 5.5, lip: 15, width: 6, style: 'snow' },
     { path: 'kicker', near: [22, 1100], lateral: 0, length: 6.5, lip: 16, width: 6.5, style: 'snow' },
-    { path: 'kicker', near: [9, 1200], lateral: 0, length: 7.5, lip: 17, width: 7, style: 'snow' },
+    { path: 'kicker', near: [7, 1235], lateral: 0, length: 7.5, lip: 17, width: 7, style: 'snow' },
   ],
 
   // Felsformationen: am Grat auch auf der Piste, sonst neben der Linie
@@ -179,6 +210,9 @@ export default {
     ...fels('felsgasse', [-90, 2450], -9, [2.6, 1.7]),
     ...fels('klamm', [119, 2200], 6, [1.6, 1.1]),
     ...fels('main', [-55, 2760], -18, [2.4, 1.6]),
+    // Felstor am Einstieg der ersten Steilwand
+    { path: 'main', near: [32, 1560], lateral: -8, r: 2.1 },
+    { path: 'main', near: [32, 1560], lateral: 8, r: 1.9 },
   ],
 
   hazards: {
@@ -188,6 +222,7 @@ export default {
         clear: [
           { near: [-20, 2100], before: 60, after: 160 }, // Zwischenboden und Klammsprung
           { near: [-30, 2650], before: 70, after: 70 }, // Steilkurve
+          { near: [28, 3965], before: 20, after: 170 }, // Rhythmus-Teil
         ],
       },
       felsgasse: { gap: [22, 34], pair: 0.3, triple: 0, trees: 0, minGap: 5 },
@@ -201,10 +236,11 @@ export default {
       kicker: { gap: [40, 55], count: 5 },
       felsgasse: { gap: [45, 60], count: 5 },
       zirben: { gap: [40, 55], count: 5 },
+      direkt: { gap: [50, 70], count: 5 },
       klamm: { gap: [50, 70], count: 5 },
     },
     big: [
-      { path: 'pulver', near: [20, 730], lateral: 0 },
+      { path: 'pulver', near: [100, 280], lateral: 0 },
       { path: 'klamm', near: [120, 2100], lateral: 0 },
       { path: 'felsgasse', near: [-92, 2400], lateral: 2 },
       { path: 'zirben', near: [62, 3640], lateral: 0 },
@@ -222,11 +258,12 @@ export default {
   live: [
     { type: 'deer', path: 'main', near: [-110, 1190] },
     { type: 'deer', path: 'main', near: [90, 3290] },
+    { type: 'deer', path: 'pulver', near: [170, 700] },
     { type: 'deer', path: 'zirben', near: [55, 3720] },
     { type: 'groomer', path: 'main', near: [-20, 2920], lateral: 6, length: 60 },
   ],
 
-  medals: { gold: 193, silver: 216, bronze: 245 },
+  medals: { gold: 172, silver: 207, bronze: 235 },
   challenges: [
     { type: 'clean', label: 'Ohne Sturz ins Ziel' },
     { type: 'trick', value: 1500, label: 'Ein Trick mit über 1.500 Punkten' },

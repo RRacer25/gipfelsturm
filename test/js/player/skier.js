@@ -516,7 +516,9 @@ export class Skier {
   }
 
   // ---------- Rails ----------
-  // Kein Festkleben: man muss das Rail treffen (Ski/Brett über der Stange), Fahrtrichtung entlang des Rails.
+  // Kein Festkleben: man muss das Rail treffen (Ski/Brett über der Stange) und von oben darauf landen.
+  // Längs von hinten (aus der Luft oder über die Auffahrt) oder seitlich schräg aufgesprungen: der Winkel
+  // bei der Landung bleibt (50-50, Boardslide ...), nur der Schwung entlang des Rails trägt weiter.
   // Auf dem Rail hält man mit A/D die Balance; die Pfeiltasten drehen das Gerät (50-50 längs, Slide quer).
   checkRails(input) {
     const w = this.world;
@@ -531,35 +533,56 @@ export class Skier {
       const dx = p.x - r.x0, dz = p.z - r.z0;
       const along = dx * r.dx + dz * r.dz;
       const t = along / r.len;
-      if (t < -0.02 || t > 0.95) continue;
+      // verkettete Stücke: auch ganz am Ende aufspringen, dann geht es aufs nächste Stück
+      if (t < -0.02 || t > (r.next ? 1 : 0.95)) continue;
       const latS = dx * r.dz - dz * r.dx; // seitlicher Versatz (vorzeichenbehaftet)
       const lat = Math.abs(latS);
       const cos = (v.x * r.dx + v.z * r.dz) / hsp;
-      if (Math.abs(cos) < 0.88) continue; // zu schräg angefahren: man fährt vorbei bzw. drüber
       const ry = r.y0 + (r.y1 - r.y0) * clamp(t, 0, 1);
       const dy = p.y - ry;
+      const R = r.style === 'box' ? 0.45 : 0.12; // halbe Breite der Auflage
       let mount = false;
-      // aus der Luft auf das Rail: nur wenn man wirklich darüber ist und von oben kommt
-      if (!this.grounded && lat < 0.42 && dy > -0.12 && dy < 0.5 && v.y < 0.5) mount = true;
-      // vom Boden am Einstieg (Box mit Auffahrt)
-      if (this.grounded && t < 0.08 && cos > 0 && lat < 0.32) mount = true;
+      if (!this.grounded) {
+        if (Math.abs(cos) >= 0.88) {
+          // längs aus der Luft: nur wenn man wirklich darüber ist und von oben kommt
+          if (lat < R + 0.3 && dy > -0.12 && dy < 0.3 && v.y < 0.5) mount = true;
+        } else if (lat < R + 0.35 && v.y < 0 && dy < 0.12 && dy - v.y * STEP > -0.02 && t > 0.02) {
+          // seitlich/schräg: Füße waren im letzten Schritt noch über der Oberkante und sinken jetzt darauf
+          mount = true;
+        }
+      } else if (t < 0.08 && cos > 0.88 && lat < 0.32) {
+        // vom Boden am Einstieg (Box mit Auffahrt)
+        mount = true;
+      }
       if (!mount) continue;
-      const dir = cos >= 0 ? 1 : -1;
+      // Richtung: Schwung entlang des Rails; quer ohne Längsschwung entscheidet die Brettspitze
+      const hs = this.heading + (this.grounded ? 0 : this.air.spin);
+      const fAlong = Math.sin(hs) * r.dx + Math.cos(hs) * r.dz;
+      const dir = Math.abs(cos) > 0.05 ? Math.sign(cos) : fAlong >= 0 ? 1 : -1;
       const len3 = Math.hypot(r.len, r.y1 - r.y0);
       const railYaw = Math.atan2(r.dx * dir, r.dz * dir);
-      // seitlicher Versatz und schräges Anfahren bringen von Anfang an aus dem Gleichgewicht
+      // seitlicher Versatz und schräges Anfahren bringen von Anfang an aus dem Gleichgewicht;
+      // seitlich aufgesprungen fangen die Beine den Querschwung größtenteils ab
       const side = Math.sign(latS) * dir;
       const vlat = (v.x * r.dz - v.z * r.dx) * dir;
+      const sideMount = Math.abs(cos) < 0.88;
+      const kv = sideMount ? 0.035 : 0.12;
+      const vAlong = Math.abs(cos) * hsp;
       this.grind = {
-        rail: r, t: clamp(t, 0, 1), dir, speed: Math.max(3, Math.abs(cos) * hsp), time: 0, len3,
-        yaw: wrap(this.heading - railYaw), railYaw,
-        bal: clamp((lat / 0.42) * 0.35 * side + vlat * 0.12, -0.7, 0.7), balV: vlat * 0.3,
+        rail: r, t: clamp(t, 0, 1), dir,
+        // Längsschwung bleibt; quer gelandet rutscht man noch ein Stück, sonst wäre man sofort stehen geblieben
+        speed: sideMount ? Math.max(vAlong, Math.min(hsp * 0.3, 2.5)) : Math.max(3, vAlong), time: 0, len3,
+        yaw: wrap(hs - railYaw), railYaw,
+        bal: clamp((lat / (R + 0.3)) * 0.35 * side + vlat * kv, -0.7, 0.7), balV: vlat * (sideMount ? 0.12 : 0.3),
+        // Versatz zur Stange baut sich weich ab (kein Teleport)
+        offL: latS, offY: dy,
         seed: Math.random() * 10,
       };
+      this.heading = hs;
       if (!this.grounded) this.tricks.inAir = false; // Luftphase endet ohne Landungswertung
       this.grounded = true;
       this.air.spin = 0; this.air.pitch = 0; this.air.pitchVel = 0; this.air.spinVel = 0;
-      this.vis.crouchVel += 1.2;
+      this.vis.crouchVel += sideMount ? 1.6 : 1.2;
       this.hooks.onGrindStart?.(r);
       return;
     }
@@ -595,7 +618,13 @@ export class Skier {
     g.bal += g.balV * dt;
     this.vis.roll = damp(this.vis.roll, clamp(g.bal * 0.55, -0.6, 0.6), 10, dt);
     const tc = clamp(g.t, 0, 1);
-    this.pos.set(r.x0 + (r.x1 - r.x0) * tc, r.y0 + (r.y1 - r.y0) * tc, r.z0 + (r.z1 - r.z0) * tc);
+    // Versatz vom Aufspringen gleitet auf die Stange
+    const ko = Math.exp(-14 * dt);
+    g.offL *= ko; g.offY *= ko;
+    this.pos.set(
+      r.x0 + (r.x1 - r.x0) * tc + r.dz * g.offL,
+      r.y0 + (r.y1 - r.y0) * tc + g.offY,
+      r.z0 + (r.z1 - r.z0) * tc - r.dx * g.offL);
     const tx = r.dx * g.dir, tz = r.dz * g.dir;
     const ty = ((r.y1 - r.y0) / r.len) * g.dir;
     const k = 1 / Math.hypot(1, ty);
