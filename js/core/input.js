@@ -5,6 +5,8 @@ export class Input {
     this.keys = new Set();
     this.touch = { steer: 0, throttle: 0, brake: 0, jump: false, flip: 0, spin: 0, grab: false };
     this.prevJump = false;
+    this.touchSteer = 0; // geglättete Touch-Lenkung
+    this.lastPoll = 0;
     this.listeners = {};
     this.controls = { steer: 0, throttle: 0, brake: 0, flip: 0, spin: 0, boost: false, jumpHeld: false, jumpPressed: false, jumpReleased: false };
     addEventListener('keydown', (e) => this.onKey(e, true));
@@ -44,7 +46,15 @@ export class Input {
     const t = this.touch;
     const c = this.controls;
     const kb = (a, b) => (k.has(a) ? 1 : 0) - (k.has(b) ? 1 : 0);
-    c.steer = clamp(kb('KeyD', 'KeyA') + t.steer, -1, 1);
+    // Touch-Lenkung weich nachführen (zurück zur Mitte etwas schneller)
+    const now = performance.now();
+    const dt = this.lastPoll ? Math.min(0.1, (now - this.lastPoll) / 1000) : 0.016;
+    this.lastPoll = now;
+    const goal = t.steer;
+    const rate = Math.abs(goal) < Math.abs(this.touchSteer) ? 26 : 16;
+    this.touchSteer += (goal - this.touchSteer) * (1 - Math.exp(-rate * dt));
+    if (goal === 0 && Math.abs(this.touchSteer) < 0.01) this.touchSteer = 0;
+    c.steer = clamp(kb('KeyD', 'KeyA') + this.touchSteer, -1, 1);
     c.throttle = Math.max(k.has('KeyW') ? 1 : 0, t.throttleStick || 0, t.tuckBtn || 0);
     c.brake = Math.max(k.has('KeyS') ? 1 : 0, t.brake);
     c.flip = clamp(kb('ArrowUp', 'ArrowDown') + t.flip, -1, 1);
@@ -62,7 +72,7 @@ export class Input {
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 
-// Virtueller Joystick links, Knöpfe rechts
+// Virtueller Joystick links (schwebend, mit Totzone), Knöpfe rechts (Multitouch, Finger darf zwischen Knöpfen gleiten)
 export class TouchControls {
   constructor(root, input) {
     this.root = root;
@@ -71,40 +81,41 @@ export class TouchControls {
     this.knob = root.querySelector('#knob');
     this.zone = root.querySelector('#stickZone');
     this.active = null;
+    this.origin = { x: 0, y: 0 };
     this.radius = 62;
+    this.dead = 0.1;
+    this.fingers = new Map(); // Touch-ID -> Knopf
+    this.held = new Map(); // Knopf -> Anzahl Finger
+    this.actions = {};
     this.bindStick();
     this.bindButtons();
+    this.guardGestures();
+    // Steuerung ausgeblendet / App im Hintergrund: nichts darf hängen bleiben
+    new MutationObserver(() => { if (!root.classList.contains('show')) this.reset(); }).observe(root, { attributes: true, attributeFilter: ['class'] });
+    addEventListener('blur', () => this.reset());
+    document.addEventListener('visibilitychange', () => { if (document.hidden) this.reset(); });
   }
 
   bindStick() {
     const z = this.zone;
     const start = (e) => {
-      for (const t of e.changedTouches) {
-        if (this.active !== null) break;
-        this.active = t.identifier;
-        this.origin = { x: t.clientX, y: t.clientY };
-        this.stick.style.left = `${t.clientX}px`;
-        this.stick.style.top = `${t.clientY}px`;
-        this.stick.classList.add('on');
-        this.move(t);
-      }
       e.preventDefault();
+      if (this.active !== null) return;
+      const t = e.changedTouches[0];
+      this.active = t.identifier;
+      this.origin.x = t.clientX;
+      this.origin.y = t.clientY;
+      this.placeStick();
+      this.stick.classList.add('on');
+      this.move(t);
     };
     const move = (e) => {
-      for (const t of e.changedTouches) if (t.identifier === this.active) this.move(t);
       e.preventDefault();
+      for (const t of e.changedTouches) if (t.identifier === this.active) this.move(t);
     };
     const end = (e) => {
-      for (const t of e.changedTouches) {
-        if (t.identifier === this.active) {
-          this.active = null;
-          this.stick.classList.remove('on');
-          this.knob.style.transform = 'translate(-50%,-50%)';
-          Object.assign(this.input.touch, { steer: 0, throttleStick: 0, brakeStick: 0 });
-          this.syncBrake();
-        }
-      }
       e.preventDefault();
+      for (const t of e.changedTouches) if (t.identifier === this.active) this.releaseStick();
     };
     z.addEventListener('touchstart', start, { passive: false });
     z.addEventListener('touchmove', move, { passive: false });
@@ -112,18 +123,42 @@ export class TouchControls {
     z.addEventListener('touchcancel', end, { passive: false });
   }
 
+  placeStick() {
+    this.stick.style.left = `${this.origin.x}px`;
+    this.stick.style.top = `${this.origin.y}px`;
+  }
+
+  releaseStick() {
+    this.active = null;
+    this.stick.classList.remove('on');
+    this.knob.style.transform = 'translate(-50%,-50%)';
+    Object.assign(this.input.touch, { steer: 0, throttleStick: 0, brakeStick: 0 });
+    this.syncBrake();
+  }
+
   move(t) {
+    const r = this.radius;
     let dx = t.clientX - this.origin.x, dy = t.clientY - this.origin.y;
     const d = Math.hypot(dx, dy);
-    const r = this.radius;
-    if (d > r) { dx *= r / d; dy *= r / d; }
-    this.knob.style.transform = `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px))`;
+    if (d > r) {
+      // Mitte zieht dem Finger nach: Gegenlenken greift sofort
+      const k = (d - r) / d;
+      this.origin.x += dx * k;
+      this.origin.y += dy * k;
+      this.placeStick();
+      dx *= r / d;
+      dy *= r / d;
+    }
+    this.knob.style.transform = `translate(calc(-50% + ${dx.toFixed(1)}px), calc(-50% + ${dy.toFixed(1)}px))`;
     const nx = dx / r, ny = dy / r;
-    const dead = 0.12;
-    const curve = (v) => (Math.abs(v) < dead ? 0 : Math.sign(v) * ((Math.abs(v) - dead) / (1 - dead)) ** 1.25);
-    this.input.touch.steer = curve(nx);
-    this.input.touch.throttleStick = ny < -0.45 ? 1 : 0;
-    this.input.touch.brakeStick = ny > 0.55 ? 1 : 0;
+    const dead = this.dead;
+    const a = Math.abs(nx);
+    // Totzone, danach leicht progressiv: feine Korrekturen um die Mitte, voller Ausschlag am Rand
+    const steer = a < dead ? 0 : Math.sign(nx) * ((a - dead) / (1 - dead)) ** 1.35;
+    const tt = this.input.touch;
+    tt.steer = steer;
+    tt.throttleStick = ny < -0.45 ? 1 : 0;
+    tt.brakeStick = ny > 0.5 ? Math.min(1, 0.5 + (ny - 0.5)) : 0;
     this.syncBrake();
   }
 
@@ -133,33 +168,96 @@ export class TouchControls {
   }
 
   bindButtons() {
-    const hold = (id, onDown, onUp) => {
-      const el = this.root.querySelector(id);
-      if (!el) return;
-      const ids = new Set();
-      el.addEventListener('touchstart', (e) => {
-        for (const t of e.changedTouches) ids.add(t.identifier);
-        el.classList.add('down');
-        onDown();
-        e.preventDefault();
-      }, { passive: false });
-      const up = (e) => {
-        for (const t of e.changedTouches) ids.delete(t.identifier);
-        if (ids.size === 0) { el.classList.remove('down'); onUp(); }
-        e.preventDefault();
-      };
-      el.addEventListener('touchend', up, { passive: false });
-      el.addEventListener('touchcancel', up, { passive: false });
-    };
     const t = this.input.touch;
-    hold('#btnJump', () => (t.jump = true), () => (t.jump = false));
-    hold('#btnBrake', () => { t.brakeBtn = 1; this.syncBrake(); }, () => { t.brakeBtn = 0; this.syncBrake(); });
-    hold('#btnBack', () => (t.flip = -1), () => (t.flip = 0));
-    hold('#btnFront', () => (t.flip = 1), () => (t.flip = 0));
-    hold('#btnGrab', () => (t.grab = true), () => (t.grab = false));
-    hold('#btnSpinL', () => (t.spin = -1), () => (t.spin = 0));
-    hold('#btnSpinR', () => (t.spin = 1), () => (t.spin = 0));
-    hold('#btnTuck', () => (t.tuckBtn = 1), () => (t.tuckBtn = 0));
-    hold('#btnBoost', () => (t.boost = true), () => (t.boost = false));
+    const sb = () => this.syncBrake();
+    const def = (id, down, up) => { this.actions[id] = [down, up]; };
+    def('btnJump', () => (t.jump = true), () => (t.jump = false));
+    def('btnBrake', () => { t.brakeBtn = 1; sb(); }, () => { t.brakeBtn = 0; sb(); });
+    def('btnBack', () => (t.flip = -1), () => { if (t.flip < 0) t.flip = 0; });
+    def('btnFront', () => (t.flip = 1), () => { if (t.flip > 0) t.flip = 0; });
+    def('btnGrab', () => (t.grab = true), () => (t.grab = false));
+    def('btnSpinL', () => (t.spin = -1), () => { if (t.spin < 0) t.spin = 0; });
+    def('btnSpinR', () => (t.spin = 1), () => { if (t.spin > 0) t.spin = 0; });
+    def('btnTuck', () => (t.tuckBtn = 1), () => (t.tuckBtn = 0));
+    def('btnBoost', () => (t.boost = true), () => (t.boost = false));
+
+    const pad = this.root.querySelector('.touch-right');
+    if (!pad) return;
+    const hit = (x, y) => {
+      const el = document.elementFromPoint(x, y);
+      const b = el && el.closest ? el.closest('button') : null;
+      return b && this.actions[b.id] && pad.contains(b) ? b : null;
+    };
+    pad.addEventListener('touchstart', (e) => {
+      e.preventDefault();
+      for (const f of e.changedTouches) {
+        const b = (f.target.closest && f.target.closest('button')) || hit(f.clientX, f.clientY);
+        if (!b || !this.actions[b.id]) continue;
+        this.fingers.set(f.identifier, b);
+        this.press(b);
+      }
+    }, { passive: false });
+    pad.addEventListener('touchmove', (e) => {
+      e.preventDefault();
+      for (const f of e.changedTouches) {
+        const cur = this.fingers.get(f.identifier);
+        if (!cur) continue;
+        // nur auf einen anderen Knopf wechseln, Leerraum hält den alten
+        const b = hit(f.clientX, f.clientY);
+        if (b && b !== cur) {
+          this.release(cur);
+          this.fingers.set(f.identifier, b);
+          this.press(b);
+        }
+      }
+    }, { passive: false });
+    const end = (e) => {
+      e.preventDefault();
+      for (const f of e.changedTouches) {
+        const b = this.fingers.get(f.identifier);
+        if (!b) continue;
+        this.fingers.delete(f.identifier);
+        this.release(b);
+      }
+    };
+    pad.addEventListener('touchend', end, { passive: false });
+    pad.addEventListener('touchcancel', end, { passive: false });
+  }
+
+  press(b) {
+    const n = this.held.get(b) || 0;
+    this.held.set(b, n + 1);
+    if (n === 0) { b.classList.add('down'); this.actions[b.id][0](); }
+  }
+
+  release(b) {
+    const n = (this.held.get(b) || 0) - 1;
+    if (n > 0) { this.held.set(b, n); return; }
+    this.held.delete(b);
+    b.classList.remove('down');
+    this.actions[b.id][1]();
+  }
+
+  reset() {
+    if (this.active !== null) this.releaseStick();
+    if (this.fingers.size === 0 && this.held.size === 0) return;
+    for (const b of this.held.keys()) { b.classList.remove('down'); this.actions[b.id][1](); }
+    this.held.clear();
+    this.fingers.clear();
+  }
+
+  // iPad-Safari: kein Pinch-Zoom, kein Doppeltipp-Zoom, kein Lupen-/Kontextmenü während der Fahrt
+  guardGestures() {
+    const stop = (e) => e.preventDefault();
+    for (const n of ['gesturestart', 'gesturechange', 'gestureend']) document.addEventListener(n, stop, { passive: false });
+    document.addEventListener('dblclick', stop, { passive: false });
+    document.addEventListener('touchmove', (e) => { if (e.scale !== undefined && e.scale !== 1) e.preventDefault(); }, { passive: false });
+    this.root.addEventListener('contextmenu', stop);
+    let lastEnd = 0;
+    this.root.addEventListener('touchend', (e) => {
+      const now = e.timeStamp;
+      if (now - lastEnd < 320 && e.cancelable) e.preventDefault();
+      lastEnd = now;
+    }, { passive: false });
   }
 }

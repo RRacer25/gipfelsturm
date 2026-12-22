@@ -5,7 +5,9 @@ import * as THREE from 'three';
 import { skinById } from './skins.js';
 import { buildGearSet, poleGeos } from './gear.js';
 import { clothNormal, addWind, jacketPattern } from './cloth.js';
-import { shellGeo, crumple, iridiumTexture } from './outfit.js';
+import { shellGeo, crumple, iridiumTexture, mirrorLensTexture, gloveGeometry, thumbGeometry } from './outfit.js';
+import { buildFace, domeGeometry, edgeFn } from './face.js';
+import { Hair } from './hair.js';
 
 export const DEFAULT_LOOK = {
   jacket: '#e8352b',
@@ -27,10 +29,17 @@ export const DEFAULT_LOOK = {
   lens: 'mirror', // 'mirror' | 'iridium' | 'smoke'
   hands: 'gloves', // 'gloves' | 'mittens'
   pack: 'none', // 'none' | 'pack'
+  skin: 'light', // Hautton, siehe SKIN_TONES
+  face: 'oval', // 'oval' | 'square' | 'narrow'
+  beard: 'none', // 'none' | 'stubble' | 'beard'
+  eyes: 'brown', // 'brown' | 'blue' | 'green' | 'grey'
+  gogglePos: 'auto', // 'auto' (Vorschau Stirn, Fahren Augen) | 'eyes' | 'forehead'
+  hair: 'long', // 'short' | 'ponytail' | 'long' | 'braids' | 'curls'
+  hairColor: '#3a2a20',
 };
 
 // Teile, deren Wechsel das Modell neu aufbaut
-const SHAPE_KEYS = ['fit', 'head', 'jacketStyle', 'pantsStyle', 'goggleStyle', 'lens', 'hands', 'pack'];
+const SHAPE_KEYS = ['fit', 'head', 'jacketStyle', 'pantsStyle', 'goggleStyle', 'lens', 'hands', 'pack', 'skin', 'face', 'beard', 'eyes', 'hair', 'hairColor'];
 
 // Alte Spielstände: Rennanzug hatte immer schmale Hose und Rucksack
 export function upgradeLook(saved = {}) {
@@ -50,6 +59,7 @@ const AXIS_Z = new THREE.Vector3(0, 0, 1), AXIS_Y = new THREE.Vector3(0, 1, 0);
 const NO_CONTACT = [{ dy: 0, pitch: 0 }, { dy: 0, pitch: 0 }];
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+const sstep = (a, b, v) => { const t = clamp((v - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 
 export class SkierModel {
   static envMap = null; // wird vom Spiel gesetzt, sobald der Renderer da ist
@@ -209,7 +219,6 @@ export class SkierModel {
     if (beanie) cloth(helmet, 'gloves', [6, 1], 0.4, 1.1); // Strickrippen
     const gloves = cloth(this.mat('gloves', { rough: 0.75 }), 'gloves', [1, 1], 0.3, 0.7);
     this.trimMat = this.plain(L.goggles, 0.35, 0.2, 0.8); // Akzente in Brillenfarbe
-    const skin = this.plain('#e2b393', 0.75, 0, 0.2);
     const dark = this.plain('#14171c', 0.6, 0, 0.3);
     const strapM = this.plain('#1c2026', 0.8);
     this.dark = dark;
@@ -253,16 +262,36 @@ export class SkierModel {
       thigh.rotation.order = 'ZXY';
       thigh.position.set(side * 0.095, 0, 0); // Grundstellung (für das Skinning des Jackensaums)
       const tr = baggy ? [0.124, 0.116, 0.106] : [0.098, 0.086, 0.076];
-      // von unten nach oben, oben geschlossen (verschwindet in der Hüfte)
-      const thighGeo = shellGeo([
-        { y: -THIGH - 0.03, rx: tr[2], rf: tr[2], rb: tr[2] },
-        { y: -THIGH * 0.5, rx: tr[1], rf: tr[1], rb: tr[1] * 1.04 },
+      const sr = baggy ? [0.104, 0.11, 0.13] : [0.074, 0.07, 0.086];
+      // Hosenbein als ein Schlauch von der Hüfte bis zum Schuh, am Knie weich gebogen (Skinning statt Kniekugel)
+      const kneeR = Math.max(tr[2], sr[0]);
+      const stack = (a, t) => (t < 0.12 ? t / 0.12 : 1) * (baggy ? 0.03 + 0.07 * (1 - t) * (1 - t) : 0.012) * (Math.sin((1 - t) * 26 + a * 2 + side) * 0.6 + Math.sin((1 - t) * 47 - a * 3) * 0.4);
+      const thighFold = legFold(baggy ? 0.045 : 0.015, 9, side);
+      const shinBot = -THIGH - SHIN + (baggy ? 0.0 : 0.06);
+      const legGeo = shellGeo([
+        { y: shinBot, rx: sr[2], rf: sr[2] * 1.05, rb: sr[2] },
+        { y: -THIGH - SHIN * 0.45, rx: sr[1], rf: sr[1], rb: sr[1] * 1.03 },
+        { y: -THIGH - 0.06, rx: kneeR * 0.98, rf: kneeR, rb: kneeR * 0.98 },
+        { y: -THIGH, rx: kneeR, rf: kneeR * 1.06, rb: kneeR },
+        { y: -THIGH + 0.08, rx: tr[2] * 1.04, rf: tr[2] * 1.04, rb: tr[2] * 1.04 },
+        { y: -THIGH * 0.5, rx: tr[1], rf: tr[1], rb: tr[1] * 1.05 },
         { y: -0.02, rx: tr[0], rf: tr[0], rb: tr[0] },
         { y: 0.06, rx: tr[0] * 0.8, rf: tr[0] * 0.8, rb: tr[0] * 0.8 },
-      ], { segs: 16, sub: 3, capTop: true, fold: (a, t, y) => (y > -0.03 ? 0 : legFold(baggy ? 0.045 : 0.015, 9, side)(a, t)) });
-      add(thigh, thighGeo, pants);
-      const knee = add(thigh, new THREE.SphereGeometry(tr[2] * 1.02, 14, 10), pants, 0, -THIGH, 0);
-      knee.scale.set(1, 0.9, 1.06);
+      ], {
+        segs: 16, sub: 3, capTop: true,
+        fold: (a, t, y) => {
+          if (y > -0.03) return 0;
+          const k = sstep(-THIGH - 0.04, -THIGH + 0.04, y); // Übergang Schienbein → Oberschenkel
+          const ts = clamp((y - shinBot) / (-THIGH + 0.03 - shinBot), 0, 1);
+          return stack(a, ts) * (1 - k) + thighFold(a, clamp(-y / THIGH, 0, 1)) * k;
+        },
+      });
+      const shin = new THREE.Group();
+      shin.position.y = -THIGH;
+      this.skinTube(legGeo, pants, thigh, [thigh, shin], (x, y) => {
+        const w = sstep(-THIGH + 0.08, -THIGH - 0.08, y);
+        return [1 - w, w];
+      });
       if (baggy) {
         // Beintasche außen am Oberschenkel mit Patte
         const pocket = add(thigh, new THREE.BoxGeometry(0.03, 0.12, 0.1), pants, side * (tr[1] + 0.008), -THIGH * 0.55, 0.0);
@@ -274,17 +303,6 @@ export class SkierModel {
           patch.rotation.y = 0.85;
         }
       }
-      const shin = new THREE.Group();
-      shin.position.y = -THIGH;
-      const sr = baggy ? [0.104, 0.11, 0.13] : [0.074, 0.07, 0.086];
-      // Stauchfalten: unten stärker
-      const stack = (a, t) => (t < 0.12 ? t / 0.12 : 1) * (baggy ? 0.03 + 0.07 * (1 - t) * (1 - t) : 0.012) * (Math.sin((1 - t) * 26 + a * 2 + side) * 0.6 + Math.sin((1 - t) * 47 - a * 3) * 0.4);
-      const shinGeo = shellGeo([
-        { y: 0.03, rx: sr[0], rf: sr[0], rb: sr[0] },
-        { y: -SHIN * 0.45, rx: sr[1], rf: sr[1], rb: sr[1] },
-        { y: -SHIN + (baggy ? 0.0 : 0.06), rx: sr[2], rf: sr[2] * 1.05, rb: sr[2] },
-      ], { segs: 16, sub: 5, fold: stack });
-      add(shin, shinGeo, pants);
       thigh.add(shin);
       this.body.add(thigh);
       this.legs.push({ thigh, shin, side, foot: new THREE.Vector3() });
@@ -388,7 +406,7 @@ export class SkierModel {
     ], { segs: 22, sub: 2, aStart: style === 'shell' ? 0.42 : 0.12, aLen: Math.PI * 2 - (style === 'shell' ? 0.84 : 0.24), fold: puffer ? (a, t) => 0.06 * Math.sin(t * Math.PI) : null });
     add(this.torso, collarGeo, this.hoodMat, 0, 0, -0.01);
     // Kapuze liegt im Nacken (nicht bei Rucksack oder wenn sie über dem Helm sitzt)
-    const showHood = !puffer && head !== 'hood' && L.pack !== 'pack';
+    const showHood = !puffer && head !== 'hood' && L.pack !== 'pack' && L.hair === 'short'; // sonst liegen die Haare darüber
     if (showHood) {
       const hood = new THREE.Group();
       // flach zusammengefallen auf dem Rücken, unterhalb des Kopfes
@@ -404,6 +422,7 @@ export class SkierModel {
       this.torso.add(hood);
       this.flaps.push({ obj: hood, kind: 'hood' });
     }
+    this.torsoShape = { torsoR: yAt, hemY: hemY - drop, pack: L.pack === 'pack' ? 0.17 * W + 0.05 + 0.085 : 0, hood: showHood };
     // Kordeln vorne am Kragen
     const cordM = this.plain('#e9edf2', 0.7);
     for (const s of [1, -1]) {
@@ -415,15 +434,17 @@ export class SkierModel {
       this.flaps.push({ obj: cord, kind: 'cord', side: s });
     }
     this.chestDepth = (y) => yAt(y, 'rf');
+
     if (L.pack === 'pack') this.buildPack(strapM, cast, W);
     // Halstuch unter dem Kragen
-    add(this.torso, new THREE.CylinderGeometry(0.066, 0.08, 0.12, 14), gloves, 0, 0.6, 0);
+    add(this.torso, new THREE.CylinderGeometry(0.06, 0.078, 0.1, 16), gloves, 0, 0.58, 0);
 
-    // Kopf: realistische Größe (etwa 1/8 der Körperhöhe)
+    // Kopf: realistische Größe
     this.head = new THREE.Group();
     this.head.position.y = 0.705;
+    this.head.scale.setScalar(1.05); // Kopfhöhe etwa 1/7,5 der Körpergröße
     this.torso.add(this.head);
-    this.buildHead(head, { skin, helmet, gloves, dark, cloth });
+    this.buildHead(head, { helmet, gloves, dark, cloth });
     // Augenpunkt für die Ego-Sicht
     this.eye = new THREE.Object3D();
     this.eye.position.set(0, 0.1, 0.1);
@@ -435,8 +456,8 @@ export class SkierModel {
     const PG = poleGeos();
     this.poleMat = this.plain('#c9ced6', 0.25, 0.85, 1.2);
     const A = free
-      ? { sx: 0.202, sy: 0.44, sh: 0.082, u: [0.081, 0.073], f: [0.072, 0.08], e: 0.073 }
-      : { sx: 0.205, sy: 0.46, sh: 0.078, u: [0.072, 0.062], f: [0.06, 0.06], e: 0.062 };
+      ? { sx: 0.194, sy: 0.44, sh: 0.082, u: [0.08, 0.072], f: [0.07, 0.078], e: 0.071 }
+      : { sx: 0.196, sy: 0.46, sh: 0.078, u: [0.072, 0.062], f: [0.06, 0.06], e: 0.062 };
     if (puffer) { A.u = A.u.map((r) => r * 1.08); A.f = A.f.map((r) => r * 1.08); A.sh *= 1.06; A.e *= 1.08; }
     const mitts = L.hands === 'mittens';
     [1, -1].forEach((side, i) => {
@@ -444,26 +465,41 @@ export class SkierModel {
       const shoulder = new THREE.Group();
       shoulder.position.set(side * A.sx, A.sy, 0);
       this.torso.add(shoulder);
-      add(shoulder, new THREE.SphereGeometry(A.sh, 16, 12), sleeve).scale.set(1, 0.95, 1.05);
       const sFold = puffer
         ? (a, t) => 0.06 * (Math.pow(Math.abs(Math.sin(t * Math.PI * 3)), 0.6) - 0.5)
         : (a, t) => (free ? 0.05 : 0.02) * (Math.sin(t * 19 + a * 1.5 + side) * 0.6 + Math.sin(t * 31 - a * 2.5) * 0.4) * (0.4 + t * 0.6);
-      add(shoulder, shellGeo([
-        { y: 0.0, rx: A.sh * 0.95, rf: A.sh * 0.95, rb: A.sh * 0.95 },
-        { y: -0.15, rx: A.u[0], rf: A.u[0], rb: A.u[0] },
-        { y: -0.3, rx: A.u[1], rf: A.u[1], rb: A.u[1] },
-      ], { segs: 14, sub: 4, fold: sFold }), sleeve);
       const elbow = new THREE.Group();
       elbow.position.y = -0.29;
       shoulder.add(elbow);
-      add(elbow, new THREE.SphereGeometry(A.e, 12, 8), sleeve);
       // Unterarm: unten weiter, Stoff staut sich am Handgelenk über dem Handschuh
       const cuffFold = puffer ? sFold : (a, t) => (free ? 0.03 + 0.06 * (1 - t) * (1 - t) : 0.02) * (Math.sin((1 - t) * 24 + a * 2 + side) * 0.6 + Math.sin((1 - t) * 41 - a * 3) * 0.4);
-      add(elbow, shellGeo([
-        { y: 0.02, rx: A.e, rf: A.e, rb: A.e },
-        { y: -0.13, rx: A.f[0], rf: A.f[0], rb: A.f[0] },
-        { y: -0.255, rx: A.f[1], rf: A.f[1] * 1.04, rb: A.f[1] },
-      ], { segs: 14, sub: 4, fold: cuffFold }), sleeve);
+      // Ärmel als ein Schlauch von der Schulter bis zum Handgelenk: Schulter geht weich in den Rumpf über,
+      // der Ellbogen biegt sich über Skinning (keine Kugelgelenke)
+      const E = -0.29;
+      const armGeo = shellGeo([
+        { y: E - 0.255, rx: A.f[1], rf: A.f[1] * 1.04, rb: A.f[1] },
+        { y: E - 0.13, rx: A.f[0], rf: A.f[0], rb: A.f[0] },
+        { y: E - 0.03, rx: A.e * 0.98, rf: A.e * 0.98, rb: A.e },
+        { y: E + 0.04, rx: A.e, rf: A.e, rb: A.e * 1.02 },
+        { y: -0.15, rx: A.u[0], rf: A.u[0], rb: A.u[0] },
+        { y: -0.04, rx: A.sh, rf: A.sh * 1.02, rb: A.sh * 1.04 },
+        { y: 0.03, rx: A.sh * 0.9, rf: A.sh * 0.95, rb: A.sh * 0.98 },
+        { y: 0.072, rx: A.sh * 0.48, rf: A.sh * 0.52, rb: A.sh * 0.55 },
+      ], {
+        segs: 16, sub: 3, capTop: true,
+        fold: (a, t, y) => {
+          const k = sstep(E - 0.03, E + 0.03, y);
+          const lower = cuffFold(a, clamp((y - (E - 0.255)) / 0.255, 0, 1));
+          const upper = sFold(a, clamp(-y / 0.3, 0, 1)) * sstep(0.04, -0.02, y);
+          return lower * (1 - k) + upper * k;
+        },
+      });
+      // Gewichte: Schulterkappe hängt teils am Rumpf (Deltamuskel dehnt sich), Unterarm am Ellbogen
+      this.skinTube(armGeo, sleeve, shoulder, [this.torso, shoulder, elbow], (x, y) => {
+        const we = sstep(E + 0.06, E - 0.06, y);
+        const wt = 0.45 * sstep(-0.03, 0.06, y);
+        return [wt, 1 - we - wt, we];
+      });
       // Bündchen (innen) und Klett-Lasche
       add(elbow, new THREE.CylinderGeometry(A.f[1] * 0.92, A.f[1] * 0.95, 0.03, 14, 1, true), this.shade.jacket, 0, -0.248, 0, false);
       add(elbow, new THREE.BoxGeometry(0.03, 0.045, 0.012), this.shade.jacket, 0, -0.225, -side * 0 + A.f[1] * 1.02, false).rotation.x = 0.1;
@@ -473,24 +509,13 @@ export class SkierModel {
       const hand = new THREE.Group();
       hand.position.y = -0.31;
       elbow.add(hand);
-      if (mitts) {
-        // Fäustling: ein großer Fingerteil, Daumen, Zugband
-        add(hand, new THREE.SphereGeometry(0.06, 14, 10), gloves).scale.set(0.9, 1.25, 1.12);
-        add(hand, new THREE.CylinderGeometry(0.069, 0.069, 0.012, 12, 1, true), this.trimMat, 0, 0.045, 0, false);
-        const th = add(hand, new THREE.CapsuleGeometry(0.021, 0.035, 3, 8), gloves, -side * 0.04, 0.012, 0.035);
-        th.rotation.set(0.6, 0, side * 0.55);
-      } else {
-        // Fingerhandschuh: Faust um den Stockgriff, vier Finger vorne, Daumen oben
-        add(hand, new THREE.SphereGeometry(0.052, 12, 10), gloves).scale.set(0.85, 1.1, 1.0);
-        for (let f = 0; f < 4; f++) {
-          const fg = add(hand, new THREE.CapsuleGeometry(0.0135, 0.04, 2, 6), gloves, 0.004 * side, 0.03 - f * 0.021, 0.04, false);
-          fg.rotation.z = Math.PI / 2;
-          fg.scale.set(1, 1 - f * 0.08, 1);
-        }
-        const th = add(hand, new THREE.CapsuleGeometry(0.016, 0.03, 2, 6), gloves, -side * 0.036, 0.03, 0.03, false);
-        th.rotation.set(0.6, 0, side * 0.6);
-        add(hand, new THREE.BoxGeometry(0.06, 0.012, 0.03), this.trimMat, 0, 0.055, 0.03, false); // Klettverschluss
-      }
+      // Faust um den Stockgriff: modellierte Hand (Fingerrillen bzw. Fäustling), gebogener Daumen
+      const fist = add(hand, gloveGeometry(mitts), gloves);
+      fist.scale.x = side; // Handrücken außen
+      const th = add(hand, thumbGeometry(mitts), gloves, -side * (mitts ? 0.03 : 0.027), mitts ? 0.018 : 0.022, mitts ? 0.036 : 0.032, false);
+      th.rotation.set(1.75, 0, -side * 0.3);
+      if (mitts) add(hand, new THREE.CylinderGeometry(0.05, 0.05, 0.01, 14, 1, true), this.trimMat, 0, 0.05, -0.004, false).scale.set(0.8, 1, 0.92); // Zugband
+      else add(hand, new THREE.BoxGeometry(0.05, 0.012, 0.026), this.trimMat, side * 0.012, 0.046, 0.016, false); // Klettverschluss
       const pole = new THREE.Group();
       hand.add(pole);
       add(pole, PG.shaft, this.poleMat, 0, 0, 0);
@@ -501,8 +526,34 @@ export class SkierModel {
       this.arms.push({ shoulder, elbow, hand, pole, side });
     });
     this.skinHem(hemSkin);
+    this.bindTubes();
     this.updateColors();
     this.root.traverse((o) => { if (o.isMesh) o.receiveShadow = false; });
+  }
+
+  // Schlauch (Ärmel, Hosenbein) über mehrere Gelenke: Gewichte je Vertex aus weights(x, y, z) → [w0, w1, …]
+  skinTube(geo, mat, parent, bones, weights) {
+    const P = geo.attributes.position, n = P.count;
+    const si = new Uint16Array(n * 4), sw = new Float32Array(n * 4);
+    for (let i = 0; i < n; i++) {
+      const w = weights(P.getX(i), P.getY(i), P.getZ(i));
+      for (let k = 0; k < 4; k++) { si[i * 4 + k] = k < bones.length ? k : 0; sw[i * 4 + k] = w[k] || 0; }
+    }
+    geo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(si, 4));
+    geo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(sw, 4));
+    const sm = new THREE.SkinnedMesh(geo, mat);
+    sm.castShadow = true;
+    sm.frustumCulled = false; // wird erst beim Zeichnen verformt
+    parent.add(sm);
+    (this.tubes || (this.tubes = [])).push({ sm, bones });
+    return sm;
+  }
+
+  // alle Schläuche in der Grundstellung an ihre Gelenke binden
+  bindTubes() {
+    this.root.updateMatrixWorld(true);
+    for (const { sm, bones } of this.tubes || []) sm.bind(new THREE.Skeleton(bones), sm.matrixWorld);
+    this.tubes = [];
   }
 
   // Jacke unten vorne über Becken an die Oberschenkel binden (Skinning auf der GPU): beim Hocken legt sich
@@ -543,7 +594,7 @@ export class SkierModel {
   }
 
   // Kopf mit Gesicht, Kopfbedeckung und Brille
-  buildHead(head, { skin, helmet, gloves, dark, cloth }) {
+  buildHead(head, { helmet, dark }) {
     const L = this.look;
     const H = this.head;
     const add = (geo, mat, x = 0, y = 0, z = 0, shadow = false) => {
@@ -553,17 +604,24 @@ export class SkierModel {
       H.add(m);
       return m;
     };
-    add(new THREE.SphereGeometry(0.1, 18, 14), skin).scale.set(0.84, 1.06, 0.98);
-    add(new THREE.SphereGeometry(0.06, 12, 8), skin, 0, -0.055, 0.025).scale.set(1, 0.8, 1); // Kinn
-    add(new THREE.ConeGeometry(0.017, 0.04, 6), skin, 0, -0.02, 0.098).rotation.x = Math.PI / 2;
-    let gogR = 0.142, gogY = 0.035, strapR = 0.137, strapZ = 1.12;
+    // modellierter Kopf mit Gesicht, Ohren, Augen und Hals
+    this.face = buildFace(H, L, SkierModel.envMap);
+    // Hals biegt sich zwischen Rumpf und Kopf (z. B. in der Abfahrtshocke), statt herauszuragen
+    const nk = this.face.neck;
+    nk.updateMatrix();
+    const ng = nk.geometry.clone().applyMatrix4(nk.matrix);
+    H.remove(nk);
+    this.skinTube(ng, nk.material, H, [this.torso, H], (x, y) => { const w = sstep(-0.165, -0.075, y); return [1 - w, w]; }).castShadow = false;
+    // Kopfbedeckungen sitzen vorne über den Brauen (Gesicht frei), seitlich über den Ohren
+    let gogR = 0.13, gogY = 0.04, strapR = 0.122, strapZ = 1.17, strapCz = -0.006, gogSX = 1;
+    let hatEdge = null;
     if (head === 'beanie') {
-      // Strickmütze mit Umschlag und Bommel, darunter Haare
-      const hair = add(new THREE.SphereGeometry(0.1, 16, 10, Math.PI * 1.05, Math.PI * 0.9, Math.PI * 0.3, Math.PI * 0.34), this.plain('#3a2a20', 0.9));
-      hair.scale.set(0.92, 1.08, 1.05);
-      const cap = add(crumple(new THREE.SphereGeometry(0.11, 22, 12, 0, Math.PI * 2, 0, Math.PI * 0.52), 0.02, 5), helmet, 0, 0.012, 0, true);
-      cap.scale.set(1, 1.25, 1.06);
-      add(new THREE.CylinderGeometry(0.116, 0.114, 0.05, 22, 1, true), helmet, 0, 0.018, 0, true).scale.z = 1.07;
+      // Strickmütze mit Umschlag und Bommel
+      const edge = edgeFn(0.036, -0.008, -0.03);
+      hatEdge = edge;
+      const capGeo = crumple(domeGeometry({ rx: 0.082, ry: 0.142, rz: 0.104, cz: -0.006, edge: (a) => edge(a) + 0.03, segW: 28, segH: 10 }), 0.018, 5);
+      add(capGeo, helmet, 0, 0, 0, true);
+      add(domeGeometry({ rx: 0.086, ry: 0.146, rz: 0.108, cz: -0.006, edge, band: 0.046, segW: 32, segH: 3 }), helmet, 0, 0, 0, true);
       // Bommel: Rauschen nach Position, damit die Flächen geschlossen bleiben
       const pomGeo = new THREE.IcosahedronGeometry(0.04, 2);
       const pp = pomGeo.attributes.position;
@@ -573,25 +631,25 @@ export class SkierModel {
         pp.setXYZ(i, pp.getX(i) * k, pp.getY(i) * k, pp.getZ(i) * k);
       }
       pomGeo.computeVertexNormals();
-      this.pom = add(pomGeo, this.trimMat, 0, 0.158, 0, true);
-      gogR = 0.123; gogY = 0.03; strapR = 0.121; strapZ = 1.08;
+      this.pom = add(pomGeo, this.trimMat, 0, 0.158, -0.006, true);
+      gogR = 0.111; gogY = 0.036; strapR = 0.097; strapZ = 1.2; gogSX = 0.85; // Brille so breit wie das Gesicht
     } else {
-      // Sturmhaube unter dem Helm
-      add(new THREE.SphereGeometry(0.1, 16, 8, 0, Math.PI * 2, Math.PI * 0.55, Math.PI * 0.4), gloves).scale.set(0.9, 1.06, 1.02);
       if (head === 'helmet') {
-        // klassischer Helm mit Lüftungsschlitzen und Ohrpolstern
-        add(new THREE.SphereGeometry(0.132, 24, 14, 0, Math.PI * 2, 0, Math.PI * 0.58), helmet, 0, 0.025, -0.008, true).scale.set(1, 1.02, 1.14);
-        for (const x of [-0.045, 0, 0.045]) add(new THREE.BoxGeometry(0.016, 0.01, 0.09), dark, x, 0.155, -0.01);
-        add(new THREE.BoxGeometry(0.11, 0.012, 0.03), dark, 0, 0.12, 0.11).rotation.x = 0.7;
+        // klassischer Helm mit Lüftungsschlitzen und Randleiste
+        const edge = edgeFn(0.05, -0.036, -0.03);
+        hatEdge = edge;
+        add(domeGeometry({ rx: 0.115, ry: 0.128, rz: 0.134, y0: 0.02, cz: -0.008, edge }), helmet, 0, 0, 0, true);
+        add(domeGeometry({ rx: 0.117, ry: 0.13, rz: 0.136, y0: 0.02, cz: -0.008, edge: (a) => edge(a) - 0.001, band: 0.008, segW: 32, segH: 1 }), dark);
+        // Lüftungsschlitze liegen auf der Schale auf (Höhe folgt der Wölbung)
+        for (const x of [-0.045, 0, 0.045]) add(new THREE.BoxGeometry(0.014, 0.008, 0.07), dark, x, 0.02 + 0.128 * Math.sqrt(1 - (x / 0.115) ** 2) - 0.003, -0.01);
       } else {
         // Freeride-Helm: flach und rund, ohne Visier, Brillenband außen
-        add(new THREE.SphereGeometry(0.136, 24, 12, 0, Math.PI * 2, 0, Math.PI * 0.56), helmet, 0, 0.022, -0.01, true).scale.set(1, 0.94, 1.1);
-        const edge = add(new THREE.TorusGeometry(0.135, 0.006, 4, 28), dark, 0, -0.001, -0.01);
-        edge.rotation.x = Math.PI / 2;
-        edge.scale.set(1, 1.1, 1);
-        gogY = 0.04; strapR = 0.146; strapZ = 1.12; // Band liegt außen auf der Schale
+        const edge = edgeFn(0.044, -0.028, -0.024);
+        hatEdge = edge;
+        add(domeGeometry({ rx: 0.117, ry: 0.12, rz: 0.134, y0: 0.022, cz: -0.01, edge }), helmet, 0, 0, 0, true);
+        add(domeGeometry({ rx: 0.12, ry: 0.123, rz: 0.137, y0: 0.022, cz: -0.01, edge: (a) => edge(a) - 0.002, band: 0.01, segW: 32, segH: 1 }), dark);
+        gogY = 0.045; strapR = 0.124; strapZ = 1.17; strapCz = -0.01; // Band liegt außen auf der Schale
       }
-      for (const s of [1, -1]) add(new THREE.SphereGeometry(0.04, 10, 8), dark, s * 0.11, -0.035, -0.01).scale.set(0.4, 1, 1); // Ohrpolster
       if (head === 'hood') {
         // Kapuze über dem Helm, Gesicht frei
         // Kugel mit Pol nach vorne: runde Gesichtsöffnung, fällt hinten bis in den Kragen
@@ -601,11 +659,13 @@ export class SkierModel {
         hood.scale.set(1.02, 1.12, 1.1);
         const rim = add(new THREE.TorusGeometry(0.165 * Math.sin(0.72), 0.017, 6, 24), this.hoodMat, 0, -0.005, 0.165 * Math.cos(0.72) * 1.1 - 0.01);
         rim.scale.set(1.02, 1.12, 1);
-        gogR = 0.152; gogY = 0.04; strapR = 0.176; strapZ = 1.14; // Band außen über der Kapuze
+        gogR = 0.15; gogY = 0.045; strapR = 0.17; strapZ = 1.13; strapCz = -0.01; // Band außen über der Kapuze
       }
     }
+    // Haare kommen unter der Kopfbedeckung hervor (Kinder des Kopfes: in der Ego-Sicht mit ausgeblendet)
+    this.hair = new Hair(H, { look: L, head, edge: hatEdge, env: SkierModel.envMap, wind: this.wind, ...this.torsoShape });
     // Brillenband
-    const strap = add(new THREE.CylinderGeometry(strapR, strapR, 0.03, 24, 1, true), this.trimMat, 0, gogY, head === 'beanie' ? 0 : head === 'helmet' ? -0.005 : -0.01);
+    const strap = add(new THREE.CylinderGeometry(strapR, strapR, 0.03, 24, 1, true), this.trimMat, 0, gogY, strapCz);
     strap.scale.z = strapZ;
     // Brille: Rahmen und Glas, zylindrisch (flach) oder sphärisch (gewölbt)
     const lensMat = this.lensMaterial();
@@ -613,15 +673,27 @@ export class SkierModel {
     const fh = sphere ? 0.078 : 0.068;
     const frame = add(new THREE.CylinderGeometry(gogR, gogR, fh, 22, 1, true, -1.15, 2.3), dark);
     frame.position.y = gogY;
-    frame.scale.z = 1.1;
+    frame.scale.set(gogSX, 1, 1.1);
     let lens;
     if (sphere) {
       lens = add(new THREE.SphereGeometry(gogR + 0.012, 24, 8, Math.PI / 2 - 1.08, 2.16, Math.PI / 2 - 0.23, 0.46), lensMat, 0, gogY, -0.004);
-      lens.scale.set(1, 1, 1.08);
+      lens.scale.set(gogSX, 1, 1.08);
     } else {
       lens = add(new THREE.CylinderGeometry(gogR + 0.005, gogR + 0.005, 0.056, 22, 1, true, -1.05, 2.1), lensMat, 0, gogY, 0);
-      lens.scale.z = 1.1;
+      lens.scale.set(gogSX, 1, 1.1);
     }
+    // Brille hochschieben: Band, Rahmen und Glas drehen um einen Punkt am Hinterkopf auf die Stirn
+    const back = strapR * strapZ - strapCz;
+    const gog = new THREE.Group();
+    gog.position.set(0, gogY, -back);
+    H.add(gog);
+    for (const m of [strap, frame, lens]) { m.position.sub(gog.position); gog.add(m); }
+    this.goggleRig = gog;
+    // Auf den Augen: vorne abgesenkt bis Augenhöhe; Stirn-Stellung je Kopfbedeckung: Drehung, Verkleinerung
+    const reach = gogR * 1.1 + back;
+    this.goggleDown = Math.asin(clamp((gogY - 0.008) / reach, 0, 0.5));
+    this.goggleUp = { beanie: [0.2, 1.03, 0.93], helmet: [0.26, 0.98, 0.93], skate: [0.26, 0.98, 0.93], hood: [0.13, 0.98, 0.95] }[head];
+    this.goggleK = this.goggleK ?? 0;
   }
 
   // Brillenglas: verspiegelt in Brillenfarbe, Regenbogen oder getönt
@@ -634,7 +706,10 @@ export class SkierModel {
       if (t) m.map = t; else m.color.set(this.look.goggles);
       return m;
     }
-    return this.mat('goggles', { rough: 0.04, metal: 0.85, env: 1.6 });
+    const m = this.mat('goggles', { rough: 0.04, metal: 0.85, env: 1.6 });
+    const t = mirrorLensTexture();
+    if (t) m.map = t;
+    return m;
   }
 
   // Freeride-Rucksack mit Schaufelgriff, Schultergurten und Brustgurt
@@ -775,7 +850,7 @@ export class SkierModel {
       const n1 = Math.sin(t * fq + (f.side || 0) * 1.7), n2 = Math.sin(t * fq * 1.63 + 0.8 + (f.side || 0));
       const shake = (n1 * 0.6 + n2 * 0.4) * (0.08 + wind * 0.5);
       if (f.kind === 'hem') {
-        f.obj.rotation.x = clamp(wind * 0.35 + shake * 0.25 + fl.x * 0.4, 0, 0.5);
+        f.obj.rotation.x = clamp(wind * 0.12 + shake * 0.12 + fl.x * 0.2, 0, 0.22); // nur leicht, sonst steht der Saum wie ein Rock ab
       } else if (f.kind === 'hood') {
         // Kapuze hebt sich im Fahrtwind leicht ab
         f.obj.rotation.x = clamp(-wind * 0.3 - shake * 0.12 + fl.x * 0.3, -0.5, 0.2);
@@ -789,9 +864,20 @@ export class SkierModel {
       }
     }
 
-    // Bommel wippt im Wind
+    // Brille: auf den Augen beim Fahren, auf der Stirn in der Vorschau (oder fest nach Wahl)
+    if (this.goggleRig) {
+      const gp = this.look.gogglePos;
+      // Kapuze über dem Helm: automatisch bleibt die Brille auf den Augen (auf der Kapuze säße sie zu hoch)
+      const up = gp === 'forehead' ? 1 : gp === 'eyes' ? 0 : this.relaxed && this.look.head !== 'hood' ? 1 : 0;
+      this.goggleK += (up - this.goggleK) * Math.min(1, dt * 6);
+      const [rx, sx, sz] = this.goggleUp, k = this.goggleK;
+      this.goggleRig.rotation.x = this.goggleDown * (1 - k) - rx * k;
+      this.goggleRig.scale.set(1 + (sx - 1) * k, 1, 1 + (sz - 1) * k);
+    }
+
+    // Haare: Physik nach Kopfhaltung (s. u.); Bommel wippt im Wind
     if (this.pom) {
-      this.pom.position.z = -wind * 0.025 + Math.sin(t * fq * 0.7) * 0.006 * (0.3 + wind);
+      this.pom.position.z = -0.006 - wind * 0.025 + Math.sin(t * fq * 0.7) * 0.006 * (0.3 + wind);
       this.pom.position.y = 0.158 - wind * 0.008 + Math.max(0, -fl.x) * 0.02;
     }
 
@@ -871,6 +957,13 @@ export class SkierModel {
     // Kopf bleibt waagrecht und schaut in die Kurve bzw. beim Board in Fahrtrichtung
     const headYaw = board ? -STANCE * 0.62 + steer * 0.15 : steer * 0.3;
     this.head.rotation.set(-lean * 0.85, headYaw, -roll * 0.8);
+    // Haare wehen: Fahrtwind, Bremsen/Beschleunigen, Luftphase (nicht in der Ego-Sicht)
+    if (this.hair && !this.firstPerson) {
+      const hc = this._hairCtx || (this._hairCtx = {});
+      hc.dt = dt; hc.t = t; hc.wind = wind; hc.accF = p.accF; hc.accL = p.accL; hc.air = !!p.air && !p.grounded;
+      hc.head = this.head; hc.torso = this.torso; hc.root = this.root;
+      this.hair.update(hc);
+    }
 
     // Stockeinsatz beim Ski: beim Einlenken tippt der innere Stock vorne in den Schnee
     if (!board && p.grounded && speed > 5 && Math.abs(steer) > 0.45 && Math.sign(steer) !== Math.sign(this.lastSteer || 0)) {

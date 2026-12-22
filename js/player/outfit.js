@@ -116,3 +116,83 @@ export function iridiumTexture() {
   iriTex.colorSpace = THREE.SRGBColorSpace;
   return iriTex;
 }
+
+// Spiegelglas: oben hell (Himmel), harte Horizontkante, unten dunkler (Schnee/Schatten) – mit der Brillenfarbe getönt
+let mirTex = null;
+export function mirrorLensTexture() {
+  if (!hasDom) return null;
+  if (mirTex) return mirTex;
+  const c = document.createElement('canvas');
+  c.width = 4; c.height = 64;
+  const g = c.getContext('2d');
+  const gr = g.createLinearGradient(0, 0, 0, 64);
+  gr.addColorStop(0, '#ffffff');
+  gr.addColorStop(0.42, '#e2e2e2');
+  gr.addColorStop(0.5, '#9a9a9a');
+  gr.addColorStop(0.62, '#8a8a8a');
+  gr.addColorStop(1, '#666666');
+  g.fillStyle = gr;
+  g.fillRect(0, 0, 4, 64);
+  mirTex = new THREE.CanvasTexture(c);
+  mirTex.colorSpace = THREE.SRGBColorSpace;
+  return mirTex;
+}
+
+// Handschuh-Faust um den Stockgriff (linke Hand; rechts per scale.x = -1): Handrücken außen (+x),
+// gekrümmte Finger vorne (+z) mit Rillen, kleiner Finger schmaler, oben Übergang zur Stulpe.
+// Fäustling: glatter, größerer Fingerteil ohne Rillen.
+const gloveCache = {};
+export function gloveGeometry(mitten = false) {
+  const key = mitten ? 'm' : 'g';
+  if (gloveCache[key]) return gloveCache[key];
+  const g = new THREE.SphereGeometry(1, 22, 18);
+  const p = g.attributes.position;
+  const X = mitten ? 0.038 : 0.034, Y = mitten ? 0.056 : 0.05, Z = mitten ? 0.056 : 0.05;
+  const sm = (a, b, v) => { const t = Math.max(0, Math.min(1, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
+  for (let i = 0; i < p.count; i++) {
+    // Superellipsoid: kantiger als eine Kugel
+    let x = spow(p.getX(i), 0.75) * X, y = spow(p.getY(i), 0.8) * Y, z = spow(p.getZ(i), 0.7) * Z;
+    const front = sm(0.0, 0.6 * Z, z);
+    if (!mitten) {
+      // Fingerrillen (vier Finger übereinander) und Knöchelreihe außen vorne
+      const f = Math.abs(Math.sin(Math.PI * (y + Y * 0.9) / (Y * 0.45)));
+      z += front * 0.005 * (f - 0.55);
+      x += 0.003 * sm(0.4 * X, X, x) * sm(0.2 * Z, Z, z) * f;
+    } else {
+      z += front * 0.004 * Math.sin(Math.PI * (y + Y) / (2 * Y)); // Fingerteil bauscht sich
+    }
+    // kleiner Finger unten schmaler, Handrücken leicht gewölbt
+    const low = sm(0, -Y, y);
+    x *= 1 - 0.12 * low;
+    z *= 1 - 0.14 * low * front;
+    x += 0.003 * sm(0, X, x) * (1 - Math.abs(y / Y));
+    // oben zum Handgelenk hin rund verjüngen
+    const top = sm(0.45 * Y, Y, y);
+    x *= 1 - 0.25 * top;
+    z *= 1 - 0.3 * top;
+    p.setXYZ(i, x, y, z - 0.006 * top);
+  }
+  g.computeVertexNormals();
+  gloveCache[key] = g;
+  return g;
+}
+
+// Daumen: gebogener Schlauch (zwei Glieder) aus Ringen
+const thumbCache = {};
+export function thumbGeometry(mitten = false) {
+  const key = mitten ? 'm' : 'g';
+  if (thumbCache[key]) return thumbCache[key];
+  const r = mitten ? 0.019 : 0.0145, L = mitten ? 0.05 : 0.046;
+  const g = new THREE.CapsuleGeometry(r, L, 4, 10);
+  const p = g.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+    // Biegung nach vorne (Gelenk in der Mitte), Spitze leicht abgeflacht
+    const t = (y + L / 2 + r) / (L + 2 * r);
+    const bend = 0.6 * Math.max(0, t - 0.45);
+    p.setXYZ(i, x * (1 - 0.15 * t), y, z * (1 - 0.1 * t) + bend * 0.06 * t);
+  }
+  g.computeVertexNormals();
+  thumbCache[key] = g;
+  return g;
+}

@@ -563,6 +563,69 @@ await test('Rail verfehlen ist möglich (seitlich daneben)', () => {
   simulate(3, () => { if (sk.grind) grinded = true; return {}; });
   assert.ok(!grinded, 'trotz 1,2 m Abstand aufs Rail gezogen');
 });
+// Seitlich schräg auf ein Rail springen: ballistisch so starten, dass man bei t=0.4 (plus Versatz quer) ankommt
+function railSideJump(r, { approach = 55, yawOff = null, miss = 0, side = 1, speed = 9 } = {}) {
+  const T = 0.45, g = 9.81, D = Math.PI / 180;
+  const railYaw = Math.atan2(r.dx, r.dz);
+  const vdir = railYaw + side * approach * D; // Flugrichtung, von der Seite her aufs Rail zu
+  const vx = Math.sin(vdir) * speed, vz = Math.cos(vdir) * speed;
+  const ux = r.dz, uz = -r.dx; // seitliche Einheit (latS > 0)
+  const tx = r.x0 + r.dx * r.len * 0.4 - ux * side * miss, tz = r.z0 + r.dz * r.len * 0.4 - uz * side * miss;
+  const ty = r.y0 + (r.y1 - r.y0) * 0.4 + 0.05;
+  const heading = yawOff === null ? vdir : railYaw + yawOff * D;
+  sk.placeAt(tx - vx * T, tz - vz * T, heading, 0);
+  sk.state = 'ride'; sk.invulnerable = 0; events.length = 0;
+  sk.pos.y = ty + 0.5 * g * T * T;
+  sk.vel.set(vx, 0, vz);
+  sk.takeoff(true);
+  assert.ok(sk.pos.y > w.surface(sk.pos.x, sk.pos.z), 'Start unter dem Schnee');
+  const out = { grinded: false, maxJump: 0, heading0: heading, railYaw, yaw: null, style: null, grindTime: 0 };
+  const prev = new THREE.Vector3(), pv = new THREE.Vector3();
+  const dt = 1 / 60;
+  for (let t = 0; t < 2.5; t += dt) {
+    prev.copy(sk.pos); pv.copy(sk.vel);
+    const wasGrind = !!sk.grind;
+    const steer = sk.grind ? Math.max(-1, Math.min(1, -(sk.grind.bal * 2.2 + sk.grind.balV * 0.7))) : 0;
+    sk.update(dt, { steer, throttle: 0, brake: 0, flip: 0, spin: 0, jumpHeld: false, jumpPressed: false, jumpReleased: false });
+    if (sk.grind) {
+      out.grindTime += dt;
+      if (!out.grinded) { out.grinded = true; out.yaw = sk.grind.yaw; out.railYawG = sk.grind.railYaw; out.style = sk.grindStyle(sk.grind.yaw).name; out.headingAt = sk.heading; }
+    }
+    // Sprung in der Position gegenüber der erwarteten Bewegung (rund um das Aufspringen)
+    if (sk.grind || wasGrind) out.maxJump = Math.max(out.maxJump, prev.addScaledVector(pv, dt).distanceTo(sk.pos));
+    if (sk.state === 'crash') break;
+  }
+  return out;
+}
+const sideRail = w.rails.find((x) => !x.chained && !x.next && x.style === 'rail' && x.len > 12) || w.rails.find((x) => !x.chained && !x.next && x.len > 8);
+await test('Rail seitlich anspringen: 50° schräg, Winkel bleibt, kein Positionssprung', () => {
+  for (const side of [1, -1]) {
+    const o = railSideJump(sideRail, { approach: 50, side });
+    assert.ok(o.grinded, `seitlich (${side}) nicht aufs Rail gekommen`);
+    const exp = Math.atan2(Math.sin(o.heading0 - o.railYawG), Math.cos(o.heading0 - o.railYawG));
+    assert.ok(Math.abs(o.yaw - exp) < 0.05, `Grind-Winkel ${(o.yaw * 57.3).toFixed(0)}° statt ${(exp * 57.3).toFixed(0)}°`);
+    assert.ok(Math.abs(Math.abs(o.yaw) - 50 * Math.PI / 180) < 0.05, `Winkel zum Rail ${(o.yaw * 57.3).toFixed(0)}°`);
+    assert.ok(o.maxJump < 0.4, `Positionssprung ${o.maxJump.toFixed(2)} m`);
+    assert.ok(o.grindTime > 0.2, `nur ${o.grindTime.toFixed(2)} s auf dem Rail`);
+  }
+});
+await test('Rail seitlich anspringen: quer gelandet = Slide (90°), längs gedreht = 50-50', () => {
+  const slide = railSideJump(sideRail, { approach: 40, yawOff: 90 });
+  assert.ok(slide.grinded, 'quer nicht aufs Rail gekommen');
+  assert.ok(/slide/i.test(slide.style) && slide.style !== 'Wackel-Slide', `Stil ${slide.style}`);
+  assert.ok(Math.abs(Math.abs(slide.yaw) - Math.PI / 2) < 0.06, `Winkel ${(slide.yaw * 57.3).toFixed(0)}°`);
+  assert.ok(slide.maxJump < 0.4, `Positionssprung ${slide.maxJump.toFixed(2)} m`);
+  const fifty = railSideJump(sideRail, { approach: 35, yawOff: 5 });
+  assert.ok(fifty.grinded, '50-50 nicht aufs Rail gekommen');
+  assert.ok(/50-50/.test(fifty.style), `Stil ${fifty.style}`);
+  assert.ok(fifty.maxJump < 0.4, `Positionssprung ${fifty.maxJump.toFixed(2)} m`);
+});
+await test('Rail seitlich anspringen: zu kurz oder zu weit = daneben (kein Grind)', () => {
+  for (const miss of [1.0, -1.1]) {
+    const o = railSideJump(sideRail, { approach: 50, miss });
+    assert.ok(!o.grinded, `${miss > 0 ? 'zu kurz' : 'zu weit'} gesprungen und trotzdem aufs Rail`);
+  }
+});
 console.log('\nFreestyle-Park');
 w = new World(freestyle);
 await w.build(() => {});
@@ -744,6 +807,135 @@ await test('Untergründe: Piste, Eis, unebener Schnee und Tiefschnee kommen vor'
   }
   for (const k in seen) assert.ok(seen[k] > 20, `${k} fehlt (${JSON.stringify(seen)})`);
 });
+// ---------- Sponsoren ----------
+{
+  const { store: st } = await import('../js/core/storage.js');
+  const SP = await import('../js/game/sponsors.js');
+  const { SKINS, skinById } = await import('../js/player/skins.js');
+  const keep = st.snapshot();
+  const fresh = (extra = {}) => { st.replaceProfile({ coins: 0, ...extra }); const p = new Progress(); return { p, s: new SP.Sponsors(p) }; };
+  const run = (o = {}) => ({ cheated: false, mode: 'race', trackId: 'adlerkamm', finished: true, crashes: 0, bestTrick: 0, score: 0, coins: 0, medal: null, dist: 0, speed: 50, time: 60, escaped: false, equip: 'ski', ...o });
+
+  await test('Sponsoren: 5–7 Firmen mit Zielen, Stufen und je zwei Logo-Skins', () => {
+    assert.ok(SP.SPONSORS.length >= 5 && SP.SPONSORS.length <= 7);
+    const ids = new Set();
+    for (const sp of SP.SPONSORS) {
+      assert.ok(!ids.has(sp.id)); ids.add(sp.id);
+      assert.ok(sp.goals.length >= 2 && sp.goals.length <= 3, sp.id);
+      assert.ok([1, 2, 3].includes(sp.tier));
+      for (const g of sp.goals) assert.ok(SP.GOAL_TYPES[g.type], `${sp.id}: ${g.type}`);
+      for (const id of [SP.baseSkinId(sp.id), SP.proSkinId(sp.id)]) assert.equal(skinById(id).id, id, `Skin ${id} fehlt`);
+    }
+    assert.ok(new Set(SP.SPONSORS.map((s) => s.type)).size >= 5, 'zu wenig verschiedene Branchen');
+    assert.ok(SKINS.find((s) => s.id === 'std') && SKINS.find((s) => s.id === 'ice'), 'alte Skins müssen bleiben');
+  });
+
+  await test('Sponsoren: alter Spielstand ohne Sponsor-Daten lädt', () => {
+    const { s } = fresh({ owned: { 'skin:fade': true }, stars: { adlerkamm: [true] } });
+    assert.equal(s.active, null);
+    assert.deepEqual(s.state.prog, {});
+    assert.equal(s.recordRun(run()), null, 'ohne Vertrag passiert nichts');
+    assert.equal(SP.normalizeSponsorState('kaputt').active, null);
+    assert.equal(SP.normalizeSponsorState({ active: 'gibtsnicht' }).active, null);
+  });
+
+  await test('Sponsoren: Unterschreiben schaltet Grund-Skin frei, Sperren gelten', () => {
+    const { p, s } = fresh();
+    assert.equal(p.skinOwned('sp_knusper'), false);
+    assert.equal(p.buySkin('sp_knusper'), false, 'Sponsor-Skins kann man nicht kaufen');
+    assert.equal(s.sign('firnschmiede').ok, false, 'Stufe 3 ohne Sterne gesperrt');
+    assert.equal(s.sign('knusper').ok, true);
+    assert.equal(s.active.id, 'knusper');
+    assert.ok(p.skinOwned('sp_knusper'));
+    assert.equal(p.skinOwned('sp_knusper_pro'), false);
+    assert.equal(st.snapshot().sponsor.active, 'knusper', 'Sponsor-Daten gehören zum Spielstand (Cloud-Sync)');
+  });
+
+  await test('Sponsoren: Fortschritt zählt, Handgeld, Prämie und Pro-Skin', () => {
+    const { p, s } = fresh();
+    s.sign('knusper'); // 5 Fahrten, 60 Münzen
+    let res = s.recordRun(run({ coins: 25 }));
+    assert.equal(res.bonus, 3);
+    assert.equal(p.coins, 3);
+    assert.equal(s.goals(s.active)[0].have, 1);
+    assert.equal(s.goals(s.active)[1].have, 25);
+    res = s.recordRun(run({ time: 5, coins: 10 }));
+    assert.equal(res.bonus, 0, 'zu kurze Fahrt: kein Handgeld');
+    assert.equal(s.goals(s.active)[0].have, 1, 'zu kurze Fahrt zählt nicht als Fahrt');
+    res = s.recordRun(run({ coins: 30 }));
+    assert.deepEqual(res.newGoals, ['60 Münzen einsammeln']);
+    for (let i = 0; i < 2; i++) s.recordRun(run());
+    res = s.recordRun(run());
+    assert.equal(res.completed, true);
+    assert.equal(res.reward, 120);
+    assert.ok(p.skinOwned('sp_knusper_pro'));
+    assert.equal(p.coins, 5 * 3 + 120);
+    res = s.recordRun(run());
+    assert.equal(res.completed, false, 'Prämie nur einmal');
+    assert.equal(res.bonus, 3, 'Handgeld läuft weiter');
+  });
+
+  await test('Sponsoren: Freie Fahrt zählt erst ab Mindeststrecke (kein Stehen-und-Beenden)', () => {
+    const { p, s } = fresh();
+    s.sign('knusper');
+    let res = s.recordRun(run({ mode: 'endless', finished: false, coins: 0, dist: 20, time: 60 }));
+    assert.equal(res.bonus, 0, 'stehen bleiben bringt kein Handgeld');
+    assert.equal(s.goals(s.active)[0].have, 0);
+    res = s.recordRun(run({ mode: 'endless', finished: false, coins: 0, dist: SP.MIN_ENDLESS_DIST + 10, time: 20 }));
+    assert.equal(res.bonus, 3);
+    assert.equal(s.goals(s.active)[0].have, 1);
+    assert.equal(p.coins, 3);
+  });
+
+  await test('Sponsoren: Bestwert-Ziele, Medaillen und Strecken-Ziele', () => {
+    const { s } = fresh({ stars: { a: [1, 1, 1], b: [1, 1, 1], c: [1, 1, 1], d: [1, 1, 1], e: [1] }, medals: { a: 'gold', b: 'gold' } });
+    assert.equal(s.sign('gletscherauge').ok, true);
+    s.recordRun(run({ speed: 80 }));
+    s.recordRun(run({ speed: 104 }));
+    s.recordRun(run({ speed: 60 }));
+    assert.equal(s.goals(s.active)[1].have, 104, 'Tempo: bester Wert zählt');
+    s.recordRun(run({ medal: 'gold', trackId: 'adlerkamm' }));
+    assert.equal(s.goals(s.active)[0].done, false, 'Gold auf falscher Strecke zählt nicht');
+    s.recordRun(run({ medal: 'gold', trackId: 'sturmkessel' }));
+    assert.equal(s.goals(s.active)[0].done, true);
+    assert.equal(s.goals(s.active)[2].have, 5, 'sturzfreie Zielankünfte');
+    s.recordRun(run({ crashes: 2 }));
+    assert.equal(s.goals(s.active)[2].have, 5, 'mit Sturz zählt nicht');
+  });
+
+  await test('Sponsoren: Admin-Fahrten (Cheats) zählen nicht', () => {
+    const { p, s } = fresh();
+    s.sign('knusper');
+    assert.equal(s.recordRun(run({ cheated: true, coins: 500 })), null);
+    assert.equal(p.coins, 0);
+    assert.deepEqual(s.state.prog, {});
+    assert.equal(s.state.runs, 0);
+  });
+
+  await test('Sponsoren: Wechsel löscht offenen Fortschritt, Skins bleiben', () => {
+    const { p, s } = fresh({ stars: { a: [1, 1] } });
+    s.sign('knusper');
+    s.recordRun(run({ coins: 20 }));
+    const r = s.sign('glitzerkar');
+    assert.equal(r.ok, true);
+    assert.equal(r.lost, 'Knusperzacken');
+    assert.equal(s.active.id, 'glitzerkar');
+    s.sign('knusper');
+    assert.equal(s.goals(s.active)[1].have, 0, 'Fortschritt beim alten Sponsor ist weg');
+    assert.ok(p.skinOwned('sp_glitzerkar') && p.skinOwned('sp_knusper'));
+    s.leave();
+    assert.equal(s.active, null);
+  });
+
+  await test('Sponsoren: Ergebnis landet in der Münz-Aufstellung', () => {
+    const ev = { earned: 10, breakdown: [['Eingesammelt', 10]] };
+    SP.Sponsors.addToEval(ev, { name: 'Knusperzacken', bonus: 3, reward: 120 });
+    assert.equal(ev.earned, 133);
+    assert.equal(ev.breakdown.length, 3);
+  });
+  st.replaceProfile(keep);
+}
+
 console.log('  Autopilot-Zeiten:', Object.entries(runTimes).map(([k, v]) => `${k} ${v.toFixed(1)} s`).join(', '));
 
 console.log(`\n${passed} bestanden, ${failed} fehlgeschlagen\n`);

@@ -24,6 +24,8 @@ import { LiveTrack } from './game/live.js';
 import { Avalanche } from './game/avalanche.js';
 import { GhostRecorder, GhostPlayer } from './game/ghost.js';
 import { Progress, MODES, MEDAL_LABEL } from './game/progress.js';
+import { Sponsors } from './game/sponsors.js';
+import { updateSponsorBanner } from './game/sponsor-banner.js';
 
 const QUALITY_LABEL = { perfect: 'Perfect!', clean: 'Good', sketchy: 'Bad' };
 
@@ -43,6 +45,7 @@ class Game {
     this.fps = { frames: 0, t: 0, value: 0 };
     this.race = null;
     this.progress = new Progress();
+    this.sponsors = new Sponsors(this.progress);
     this.modeId = store.get('mode', 'race');
     // bereits getragene Ausrüstung gilt als gekauft
     for (const [k, c] of Object.entries(this.look)) if (typeof c === 'string' && c[0] === '#') this.progress.grant(k, c);
@@ -191,6 +194,7 @@ class Game {
     this.menuCam = new MenuCamera(this.camera, this.world);
     this.showcase = new ShowcaseCamera(this.camera);
     this.placeAtStart();
+    this.refreshSponsor();
     this.camera.far = (this.world.endless ? this.terrain.R : q.viewDist) * 1.05 + 5000;
     this.camera.updateProjectionMatrix();
     this.resize();
@@ -229,7 +233,7 @@ class Game {
 
   // ---------- Bildschirme ----------
   onScreen(id) {
-    if (id === 'menu' || id === 'tracks' || id === 'board' || id === 'auth' || id === 'account' || id === 'owner' || (id === 'settings' && this.mode !== 'paused')) {
+    if (id === 'menu' || id === 'tracks' || id === 'board' || id === 'auth' || id === 'account' || id === 'owner' || id === 'sponsors' || (id === 'settings' && this.mode !== 'paused')) {
       if (this.mode !== 'loading') this.mode = 'menu';
       this.ui.setHud(false);
       this.audio.setMusic(this.settings.menuMusic);
@@ -541,6 +545,8 @@ class Game {
       this.adaptResolution();
     }
 
+    // Brille in Menü und Vorschau auf der Stirn, damit das Gesicht zu sehen ist
+    this.model.relaxed = this.mode === 'menu' || this.mode === 'rider';
     if (this.mode === 'menu') {
       this.menuCam.update(dt);
       sk.animate(dt, NO_INPUT);
@@ -637,7 +643,7 @@ class Game {
       });
       // Tempo-Effekte und Zusatzgeräusche
       const kmh = sk.state === 'crash' ? 0 : sk.speed * 3.6;
-      const fx = this.settings.speedFx && riding ? Math.min(0.9, Math.max(0, (kmh - 75) / 60) * 0.7 + (sk.boosting ? 0.45 : 0)) : 0;
+      const fx = this.settings.speedFx && riding ? Math.min(0.9, Math.max(0, (kmh - 55) / 55) * 0.75 + (sk.boosting ? 0.45 : 0)) : 0;
       this.ui.speedFx(fx, sk.boosting);
       const rumble = r.mode === 'avalanche' && riding ? Math.max(0, 1 - (r.gap ?? 100) / 140) : 0;
       this.ui.avaFx(r.mode === 'avalanche' && this.mode === 'play' ? Math.max(0, 1 - (r.gap ?? 100) / 55) * 0.85 : 0);
@@ -862,8 +868,10 @@ class Game {
         ['Höchsttempo', `${Math.round(r.maxSpeed * 3.6)} km/h`], ['Trickpunkte', score.toLocaleString('de-DE')], ['Gelungene Sprünge', String(r.jumps)]];
       let ev = { newStars: [], medal: null, newMedal: false, earned: 0, breakdown: [], stars: this.progress.stars(track.id) };
       let bestLine = 'Mit Admin-Werkzeugen gefahren – nicht gewertet.';
+      let sponsor = null;
       if (!r.cheated) {
         ev = this.progress.evaluate(track, { mode: 'endless', finished: false, crashes: r.crashes, bestTrick: r.bestTrick?.points || 0, coins: 0, score, grindTime: sk.tricks.grindTime || 0 });
+        sponsor = this.reportSponsorRun(r, ev, { finished: false, coins: 0, score });
         const pb = this.progress.setModeBest(track.id, 'endless', Math.round(r.dist), true);
         bestLine = pb.better && pb.prev != null ? `Neue Bestweite! Bisher ${(pb.prev / 1000).toFixed(2).replace('.', ',')} km` : pb.prev != null ? `Bestweite ${(Math.max(pb.prev, r.dist) / 1000).toFixed(2).replace('.', ',')} km` : 'Erste Fahrt gespeichert';
         if (ev.newStars.length) setTimeout(() => this.audio.medal(), 900);
@@ -871,7 +879,7 @@ class Game {
       const res = {
         track: track.name, mode: 'endless', title: r.cheated ? 'Admin-Fahrt' : 'Freeride beendet', bestLine,
         trickLine: r.bestTrick ? `Bester Trick: ${r.bestTrick.name} (${r.bestTrick.points.toLocaleString('de-DE')} Punkte)` : '', nextMedal: '',
-        stats, eval: ev,
+        stats, eval: ev, sponsor,
       };
       setTimeout(() => {
         if (this.mode !== 'finished') return;
@@ -908,9 +916,10 @@ class Game {
       coins, score, grindTime: sk.tricks.grindTime || 0, escaped: r.mode === 'avalanche' && reached, time: shown,
     };
     const ev = this.progress.evaluate(track, ctx);
+    const sponsor = this.reportSponsorRun(r, ev, { finished: reached, coins, score, escaped: ctx.escaped, medal: ev.medal });
     if (ev.newMedal || ev.newStars.length) setTimeout(() => this.audio.medal(), 900);
     const total = this.world.finish.progress;
-    const res = { track: track.name, mode: r.mode, eval: ev, stats: [], title: '', bestLine: '', trickLine: '', nextMedal: '' };
+    const res = { track: track.name, mode: r.mode, eval: ev, sponsor, stats: [], title: '', bestLine: '', trickLine: '', nextMedal: '' };
     res.trickLine = r.bestTrick ? `Bester Trick: ${r.bestTrick.name} (${r.bestTrick.points.toLocaleString('de-DE')} Punkte)` : '';
     if (r.mode === 'race') {
       const prevBest = this.board.best(track.id);
@@ -960,6 +969,25 @@ class Game {
       this.ui.showFinish(res);
       if (online) online.then((o) => this.ui.onlineRank(o));
     }, 2200);
+  }
+
+  // Sponsor: Fahrt melden (Admin-Fahrten zählen nie), Handgeld in die Münz-Aufstellung, kurze Meldung bei neuen Zielen
+  reportSponsorRun(r, ev, extra) {
+    if (r.cheated) return null;
+    const res = this.sponsors.recordRun({
+      cheated: r.cheated, mode: r.mode, trackId: this.trackDef.id, crashes: r.crashes, bestTrick: r.bestTrick?.points || 0,
+      dist: r.dist || 0, speed: r.maxSpeed * 3.6, time: r.time, equip: this.look.equip || 'ski', medal: null, escaped: false, ...extra,
+    });
+    if (!res) return null;
+    Sponsors.addToEval(ev, res);
+    if (res.completed) this.ui.toast(`Vertrag mit ${res.name} erfüllt!`, 'Pro-Modell freigeschaltet');
+    else if (res.newGoals.length) this.ui.toast('Sponsor-Ziel geschafft!', res.newGoals.join(' · '));
+    return res;
+  }
+
+  // Logo des aktiven Sponsors am Start und im HUD aktualisieren
+  refreshSponsor() {
+    updateSponsorBanner(this, this.sponsors.active);
   }
 
   emitBoost(dt) {

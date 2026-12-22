@@ -78,7 +78,7 @@ export class ChaseCamera {
       }
     }
     const tp = new THREE.Vector3(), tl = new THREE.Vector3();
-    const far = Math.min(1, sp / 31);
+    const far = Math.min(1, sp / 36);
     // Abstand weich mit dem Tempo, in der Luft etwas weiter weg und höher (Landung sichtbar)
     const airT = skier.state === 'ride' && !skier.grounded && !skier.grind && skier.air.time > 0.25 ? 1 : 0;
     this.airK = (this.airK || 0) + (airT - (this.airK || 0)) * Math.min(1, dt * (airT ? 1.5 : 2.5));
@@ -116,14 +116,14 @@ export class ChaseCamera {
     this.look.lerp(tl, kl);
     // Wackeln: ruhig und weich (niedrige Frequenzen), bei Tempo nur ein leichtes Vibrieren
     this.shake *= Math.exp(-4 * dt);
-    const speedShake = this.shakeEnabled ? Math.max(0, sp - 22) * 0.0009 : 0;
+    const speedShake = this.shakeEnabled ? Math.max(0, sp - 20) * 0.0012 : 0;
     const s = (this.shakeEnabled ? this.shake : 0) + (skier.grounded ? speedShake : 0);
     const cam = this.camera;
     cam.position.copy(this.pos);
     cam.position.x += (Math.sin(this.t * 11.3) * 0.6 + Math.sin(this.t * 17.9 + 2) * 0.4) * s;
     cam.position.y += (Math.sin(this.t * 13.7 + 1) * 0.6 + Math.sin(this.t * 7.1) * 0.4) * s;
     cam.lookAt(this.look);
-    const fov = this.baseFov + fk * fk * (this.view === 2 ? 8 : 14) + this.boostFov;
+    const fov = this.baseFov + (fk * 0.45 + fk * fk * 0.55) * (this.view === 2 ? 8 : 22) + this.boostFov;
     this.setFov(fov, dt);
   }
 
@@ -171,8 +171,8 @@ export class ChaseCamera {
     cam.rotateZ(-(skier.vis.roll || 0) * 0.5);
     this.pos.copy(cam.position);
     this.look.copy(tl);
-    const far = Math.min(1, sp / 31);
-    this.setFov(this.baseFov + 8 + far * far * 18 + this.boostFov, dt);
+    const far = Math.min(1, sp / 36);
+    this.setFov(this.baseFov + 8 + far * far * 22 + this.boostFov, dt);
   }
 
   kick(amount) {

@@ -188,7 +188,7 @@ export default {
     { type: 'deer', path: 'wald', near: [98, 950] },
   ],
 
-  medals: { gold: 135, silver: 151, bronze: 171 },
+  medals: { gold: 129, silver: 144, bronze: 164 },
   challenges: [
     { type: 'clean', label: 'Ohne Sturz ins Ziel' },
     { type: 'trick', value: 1500, label: 'Ein Trick mit über 1.500 Punkten' },

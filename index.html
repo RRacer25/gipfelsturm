@@ -36,6 +36,7 @@
       <button data-go="tracks"><b>Streckenauswahl</b></button>
       <button data-go="rider"><b>Charakter</b></button>
       <button data-go="inventory"><b>Inventar</b><small id="menuInvSub">Ski · Snowboard · Skins</small></button>
+      <button data-go="sponsors"><b>Sponsoren</b><small id="menuSponsorSub">Verträge &amp; Logo-Skins</small></button>
       <button data-go="board"><b>Bestenliste</b></button>
       <button data-go="settings"><b>Einstellungen</b></button>
     </nav>
@@ -116,6 +117,16 @@
   </div>
 </section>
 
+<!-- Sponsoren: Verträge mit erfundenen Firmen -->
+<section id="sponsors" class="screen panel-screen">
+  <div class="panel wide sp-panel">
+    <header><button class="back" data-go="menu" aria-label="Zurück">‹</button><h2>Sponsoren</h2><span class="hdr-sub" id="spWallet"></span></header>
+    <div id="spActive" class="sp-active"></div>
+    <div id="spList" class="sp-list"></div>
+    <p class="note" id="spMsg">Immer nur ein Vertrag gleichzeitig. Wechselst du, verfällt der Fortschritt beim alten Sponsor. Admin-Fahrten zählen nicht.</p>
+  </div>
+</section>
+
 <!-- Bestenliste -->
 <section id="board" class="screen panel-screen">
   <div class="panel">
@@ -191,6 +202,7 @@
   <div class="hud-boost" id="hudBoostWrap"><small>BOOST</small><div class="bar"><i id="hudBoost"></i></div><em id="hudBoostKey">Shift</em></div>
   <div id="bonusPop" class="bonus-pop"></div>
   <div id="fps" class="fps"></div>
+  <div id="hudSponsor" class="hud-sponsor" hidden></div>
 </section>
 
 <!-- Touch-Steuerung -->
@@ -240,6 +252,7 @@
     <p id="finTrick" class="note"></p>
     <p id="finOnline" class="fin-online"></p>
     <div id="finStars" class="fin-stars"></div>
+    <div id="finSponsor" class="fin-sponsor" hidden></div>
     <div id="finCoins" class="fin-coins"></div>
     <nav class="menu-nav row">
       <button class="primary" data-act="restart"><b>Nochmal</b></button>
