@@ -36,6 +36,9 @@ export default {
       { type: 'drop', x: 352, z: 1065, rx: 78, rz: 125, depth: 55 },
       // kleine Schlucht neben der Rinne
       { type: 'drop', x: -205, z: 2180, rx: 60, rz: 90, depth: 30 },
+      // Waldschlucht: der Waldtrail taucht in eine flache Rinne ab
+      { type: 'drop', x: 134, z: 1040, rx: 40, rz: 120, depth: 10 },
+      { type: 'drop', x: 146, z: 1110, rx: 40, rz: 110, depth: 24 },
     ],
   },
 
@@ -57,11 +60,11 @@ export default {
         // Stufen nach den Kickern (Landehänge)
         { type: 'step', near: [-51, 455], offset: 11, drop: 2.6, length: 24 },
         { type: 'step', near: [-58, 535], offset: 11, drop: 3.0, length: 26 },
-        { type: 'step', near: [-49, 612], offset: 12, drop: 3.6, length: 28 },
+        { type: 'step', near: [-49, 612], offset: 26, drop: 6.5, length: 60 },
         // Wellenbahn
         { type: 'rollers', near: [-24, 1480], length: 120, amp: 1.25, wave: 24 },
         // Große Schanze: Knick und steiler Landehang
-        { type: 'step', near: [2, 1655], offset: 13, drop: 24, length: 100 },
+        { type: 'step', near: [2, 1655], offset: 13, drop: 28, length: 120 },
         // Finale Kicker
         { type: 'step', near: [22, 2430], offset: 11, drop: 3.2, length: 26 },
         { type: 'step', near: [28, 2540], offset: 11, drop: 3.0, length: 24 },
@@ -73,11 +76,12 @@ export default {
       difficulty: 'schwarz',
       margin: 7,
       from: [55, 815],
-      to: [80, 1290],
+      to: [124, 1246],
+      // führt über die Hangschulter rechts, damit das Gefälle gleichmäßig bleibt
       points: [
-        [52, 880, 8], [62, 960, 7], [48, 1050, 7], [58, 1140, 7], [70, 1220, 8],
+        [68, 885, 8], [100, 955, 7], [128, 1030, 7], [146, 1105, 7], [152, 1175, 8],
       ],
-      profile: [{ type: 'rollers', near: [50, 1040], length: 70, amp: 0.7, wave: 14 }],
+      profile: [{ type: 'rollers', near: [130, 1040], length: 70, amp: 0.6, wave: 14 }],
       forest: 1,
     },
     {
@@ -112,19 +116,19 @@ export default {
       from: [10, 1950],
       to: [20, 2400],
       points: [[22, 2070, 7], [30, 2190, 6], [26, 2300, 7]],
-      profile: [{ type: 'step', near: [30, 2160], offset: 6, drop: 3.4, length: 16 }],
+      profile: [{ type: 'step', near: [30, 2160], offset: 6, drop: 3.4, length: 22 }],
     },
   ],
 
   ramps: [
-    { path: 'main', near: [-51, 455], lateral: -5, length: 7.5, lip: 27, width: 6, style: 'snow' },
-    { path: 'main', near: [-58, 535], lateral: 5, length: 8.5, lip: 29, width: 6.5, style: 'snow' },
-    { path: 'main', near: [-49, 612], lateral: 0, length: 9.5, lip: 31, width: 7.5, style: 'snow' },
-    { path: 'main', near: [2, 1655], lateral: 0, length: 11, lip: 27, width: 9, style: 'wood' },
-    { path: 'main', near: [22, 2430], lateral: -3, length: 8.5, lip: 29, width: 7, style: 'snow' },
-    { path: 'main', near: [28, 2540], lateral: 5, length: 8, lip: 28, width: 6.5, style: 'snow' },
+    { path: 'main', near: [-51, 455], lateral: -5, length: 7.5, lip: 21, width: 6, style: 'snow' },
+    { path: 'main', near: [-58, 535], lateral: 5, length: 8.5, lip: 23, width: 6.5, style: 'snow' },
+    { path: 'main', near: [-49, 612], lateral: 0, length: 9.5, lip: 22, width: 7.5, style: 'snow' },
+    { path: 'main', near: [2, 1655], lateral: 0, length: 11, lip: 20, width: 9, style: 'wood' },
+    { path: 'main', near: [22, 2430], lateral: -3, length: 8.5, lip: 25, width: 7, style: 'snow' },
+    { path: 'main', near: [28, 2540], lateral: 5, length: 8, lip: 24, width: 6.5, style: 'snow' },
     { path: 'umfahrung', near: [-72, 1770], lateral: 0, length: 6, lip: 22, width: 5, style: 'snow' },
-    { path: 'wald', near: [60, 965], lateral: 0, length: 5, lip: 24, width: 4, style: 'snow' },
+    { path: 'wald', near: [102, 960], lateral: 0, length: 5, lip: 18, width: 4, style: 'snow' },
   ],
 
   // Felsbrocken direkt im Streckenbereich
@@ -136,20 +140,21 @@ export default {
     { path: 'main', near: [-80, 2110], lateral: 4, r: 1.2 },
     { path: 'main', near: [-95, 2190], lateral: -5, r: 1.4 },
     { path: 'main', near: [-75, 2260], lateral: 6, r: 1.1 },
-    { path: 'wald', near: [55, 1100], lateral: 1.8, r: 0.8 },
+    { path: 'wald', near: [145, 1100], lateral: 1.8, r: 0.8 },
   ],
 
-  // Zufällig verteilte Felsen und Bäume auf der Piste (fester Seed, also immer gleich)
+  // Zufällig verteilte Felsen auf der Piste, keine Bäume (fester Seed, also immer gleich)
   hazards: {
     paths: {
       main: {
         gap: [24, 40], pair: 0.25, triple: 0.08, trees: 0, minGap: 6,
         clear: [
           { near: [262, 1060], before: 45, after: 35 }, // Kurve am Abgrund
+          { near: [124, 1246], before: 30, after: 45 }, // Einfahrt Waldtrail
         ],
       },
-      wald: { gap: [16, 26], pair: 0, trees: 0.7, minGap: 3.5 },
-      umfahrung: { gap: [18, 28], pair: 0.2, trees: 0.5, minGap: 5 },
+      wald: { gap: [16, 26], pair: 0, trees: 0, minGap: 3.5 },
+      umfahrung: { gap: [18, 28], pair: 0.2, trees: 0, minGap: 5 },
     },
   },
 
@@ -161,7 +166,7 @@ export default {
     },
     big: [
       { path: 'main', near: [262, 1060], lateral: 5 }, // außen an der Abgrund-Kurve
-      { path: 'wald', near: [48, 1050], lateral: 0 },
+      { path: 'wald', near: [132, 1050], lateral: 0 },
       { path: 'umfahrung', near: [-72, 1700], lateral: 3 },
     ],
   },
@@ -170,7 +175,7 @@ export default {
   bonusGates: [
     { path: 'main', near: [-22, 700], lateral: -6 },
     { path: 'main', near: [245, 1110], lateral: 4 },
-    { path: 'wald', near: [58, 1140], lateral: 0 },
+    { path: 'wald', near: [150, 1140], lateral: 0 },
     { path: 'main', near: [38, 1830], lateral: 6 },
     { path: 'main', near: [-100, 2170], lateral: -4 },
   ],
@@ -180,10 +185,10 @@ export default {
     { type: 'groomer', path: 'main', near: [10, 1960], lateral: 5, length: 60 },
     { type: 'deer', path: 'main', near: [-40, 400] },
     { type: 'deer', path: 'main', near: [30, 2520] },
-    { type: 'deer', path: 'wald', near: [62, 960] },
+    { type: 'deer', path: 'wald', near: [98, 950] },
   ],
 
-  medals: { gold: 136, silver: 152, bronze: 172 },
+  medals: { gold: 129, silver: 144, bronze: 164 },
   challenges: [
     { type: 'clean', label: 'Ohne Sturz ins Ziel' },
     { type: 'trick', value: 1500, label: 'Ein Trick mit über 1.500 Punkten' },
@@ -194,7 +199,7 @@ export default {
     { path: 'main', near: [50, 240] },
     { path: 'main', near: [-30, 690] },
     { path: 'main', near: [215, 960] },
-    { path: 'wald', near: [52, 1010] },
+    { path: 'wald', near: [122, 1010] },
     { path: 'main', near: [10, 1385] },
     { path: 'main', near: [30, 1770] },
     { path: 'umfahrung', near: [-72, 1700] },

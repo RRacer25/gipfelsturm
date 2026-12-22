@@ -78,7 +78,16 @@ export class ChaseCamera {
       }
     }
     const tp = new THREE.Vector3(), tl = new THREE.Vector3();
-    const far = Math.min(1, sp / 38);
+    const far = Math.min(1, sp / 36);
+    // Abstand weich mit dem Tempo, in der Luft etwas weiter weg und höher (Landung sichtbar)
+    const airT = skier.state === 'ride' && !skier.grounded && !skier.grind && skier.air.time > 0.25 ? 1 : 0;
+    this.airK = (this.airK || 0) + (airT - (this.airK || 0)) * Math.min(1, dt * (airT ? 1.5 : 2.5));
+    this.farK = (this.farK ?? far) + (far - (this.farK ?? far)) * Math.min(1, dt * 1.2);
+    const fk = this.farK;
+    // Gefälle der Fahrtrichtung: bergab schaut die Kamera mit nach unten
+    const hs = Math.max(2, Math.hypot(skier.vel.x, skier.vel.z));
+    const slopeT = skier.grounded ? Math.max(-0.8, Math.min(0.5, skier.vel.y / hs)) : 0;
+    this.slopeK = (this.slopeK || 0) + (slopeT - (this.slopeK || 0)) * Math.min(1, dt * 2);
     const p = skier.state === 'crash' ? skier.crash.pos : skier.pos;
     if (this.view === 2) {
       // schräg von oben: hoch und etwas dahinter, Blick auf den Fahrer und die Strecke davor
@@ -88,31 +97,33 @@ export class ChaseCamera {
       tl.copy(p).addScaledVector(this.dir, 5 + far * 6);
       tl.y += 0.2;
     } else {
-      const dist = this.distance + far * 1.2;
+      const dist = this.distance * (0.92 + fk * 0.16) + this.airK * 1.4;
       tp.copy(p).addScaledVector(this.dir, -dist);
-      tp.y += this.height + far * 0.15 + (skier.state === 'crash' ? 1.5 : 0);
-      tl.copy(p).addScaledVector(this.dir, 3 + far * 5);
-      tl.y += 0.9;
+      // Höhe relativ zum Fahrer; bergab hinter dem Fahrer liegt der Hang höher → ausgleichen
+      tp.y += this.height + fk * 0.25 + this.airK * 0.9 - this.slopeK * dist * 0.55 + (skier.state === 'crash' ? 1.5 : 0);
+      const ahead = 3 + fk * 6;
+      tl.copy(p).addScaledVector(this.dir, ahead);
+      tl.y += 0.9 + this.slopeK * ahead * 0.7 - this.airK * 0.6;
     }
     // nicht unter das Gelände
     const g = this.world.surface(tp.x, tp.z) + 1.1;
     if (tp.y < g) tp.y = g;
-    const kp = this.fresh ? 1 : 1 - Math.exp(-(skier.state === 'crash' ? 2 : 7) * dt);
+    const kp = this.fresh ? 1 : 1 - Math.exp(-(skier.state === 'crash' ? 2 : 6 + fk * 3) * dt);
     this.pos.lerp(tp, kp);
     if (this.fresh) { this.look.copy(tl); this.fresh = false; }
     if (this.pos.y < g) this.pos.y = g;
-    const kl = 1 - Math.exp(-12 * dt);
+    const kl = 1 - Math.exp(-9 * dt);
     this.look.lerp(tl, kl);
-    // Wackeln
-    this.shake *= Math.exp(-5 * dt);
-    const speedShake = this.shakeEnabled ? Math.max(0, sp - 19) * 0.0019 : 0;
+    // Wackeln: ruhig und weich (niedrige Frequenzen), bei Tempo nur ein leichtes Vibrieren
+    this.shake *= Math.exp(-4 * dt);
+    const speedShake = this.shakeEnabled ? Math.max(0, sp - 20) * 0.0012 : 0;
     const s = (this.shakeEnabled ? this.shake : 0) + (skier.grounded ? speedShake : 0);
     const cam = this.camera;
     cam.position.copy(this.pos);
-    cam.position.x += Math.sin(this.t * 37) * s;
-    cam.position.y += Math.sin(this.t * 43 + 1) * s;
+    cam.position.x += (Math.sin(this.t * 11.3) * 0.6 + Math.sin(this.t * 17.9 + 2) * 0.4) * s;
+    cam.position.y += (Math.sin(this.t * 13.7 + 1) * 0.6 + Math.sin(this.t * 7.1) * 0.4) * s;
     cam.lookAt(this.look);
-    const fov = this.baseFov + far * far * (this.view === 2 ? 8 : 20) + this.boostFov;
+    const fov = this.baseFov + (fk * 0.45 + fk * fk * 0.55) * (this.view === 2 ? 8 : 22) + this.boostFov;
     this.setFov(fov, dt);
   }
 
@@ -152,15 +163,15 @@ export class ChaseCamera {
     const s = (this.shakeEnabled ? this.shake * 0.6 + (skier.grounded ? Math.max(0, sp - 15) * 0.0012 : 0) : 0);
     const cam = this.camera;
     cam.position.copy(this.egoPos);
-    cam.position.x += Math.sin(this.t * 37) * s;
-    cam.position.y += Math.sin(this.t * 43 + 1) * s;
+    cam.position.x += Math.sin(this.t * 11.3) * s;
+    cam.position.y += Math.sin(this.t * 13.7 + 1) * s;
     cam.up.set(0, 1, 0);
     cam.lookAt(tl);
     // Kurvenlage spürbar machen: Kamera kippt mit
     cam.rotateZ(-(skier.vis.roll || 0) * 0.5);
     this.pos.copy(cam.position);
     this.look.copy(tl);
-    const far = Math.min(1, sp / 38);
+    const far = Math.min(1, sp / 36);
     this.setFov(this.baseFov + 8 + far * far * 22 + this.boostFov, dt);
   }
 

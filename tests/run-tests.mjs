@@ -616,6 +616,24 @@ await test('Lenkhilfe: richtet leicht schräge Ski aus, dreht rückwärts Fahren
   }
 });
 
+console.log('\nNeue Strecken');
+for (const [id, mod] of [['firnwand', '../js/tracks/firnwand.js'], ['sturmkessel', '../js/tracks/sturmkessel.js']]) {
+  await test(`${id}: Welt baut, Abfahrt Hauptpiste ohne Sturz (Ski, Hocke), keine Bäume auf Pisten`, async () => {
+    const def = (await import(mod)).default;
+    assert.equal(def.id, id);
+    const keepW = w, keepSk = sk;
+    w = new World(def);
+    await w.build(() => {});
+    sk = new Skier(w, new SkierModel(), hooks);
+    try {
+      assert.equal(w.obstacles.filter((o) => o.kind === 'tree').length, 0, 'Bäume auf der Piste');
+      assert.ok(w.paths.length >= 4, 'zu wenige Wege');
+      const r = fullRun([]);
+      assert.ok(r.time < (def.medals.bronze * 1.3), `zu langsam: ${r.time}`);
+    } finally { w = keepW; sk = keepSk; }
+  });
+}
+
 console.log('\nTrick-System');
 const jump = (tt, now, pitch, spin, q = 'clean', opts = {}) => {
   tt.takeoffAt(0, 0, 0);

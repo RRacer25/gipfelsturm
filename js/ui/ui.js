@@ -47,7 +47,13 @@ export { BOARD_KEY };
 // Schnitt, Kopfbedeckung und Muster: frei wählbar
 export const STYLE_OPTIONS = {
   fit: { label: 'Schnitt', items: [['free', 'Freeride (weit)'], ['race', 'Rennanzug (eng)']] },
-  head: { label: 'Kopf', items: [['beanie', 'Mütze'], ['helmet', 'Helm']] },
+  jacketStyle: { label: 'Jackenart', items: [['shell', 'Shell'], ['anorak', 'Anorak'], ['puffer', 'Daune']] },
+  pantsStyle: { label: 'Hosenschnitt', items: [['baggy', 'Baggy (weit)'], ['slim', 'Slim (schmal)']] },
+  head: { label: 'Kopf', items: [['beanie', 'Mütze'], ['helmet', 'Helm'], ['skate', 'Freeride-Helm'], ['hood', 'Kapuze über Helm']] },
+  goggleStyle: { label: 'Brillenform', items: [['cyl', 'Zylindrisch'], ['sphere', 'Sphärisch']] },
+  lens: { label: 'Brillenglas', items: [['mirror', 'Verspiegelt'], ['iridium', 'Regenbogen'], ['smoke', 'Getönt']] },
+  hands: { label: 'Hände', items: [['gloves', 'Handschuhe'], ['mittens', 'Fäustlinge']] },
+  pack: { label: 'Rucksack', items: [['none', 'Ohne'], ['pack', 'Freeride-Rucksack']] },
   pattern: { label: 'Jacken-Muster', items: [['split', 'Diagonal'], ['block', 'Brustband'], ['stripe', 'Seitenstreifen'], ['solid', 'Einfarbig']] },
 };
 
@@ -260,7 +266,7 @@ export class UI {
       };
     }
     $('#riderStyle').innerHTML = Object.entries(STYLE_OPTIONS)
-      .map(([key, o]) => `<div class="field"><span>${o.label}</span><div class="seg style-seg">${o.items
+      .map(([key, o]) => `<div class="field"><span>${o.label}</span><div class="seg style-seg n${o.items.length}">${o.items
         .map(([v, l]) => `<button data-style="${key}" data-v="${v}" class="${(g.look[key] || DEFAULT_LOOK[key]) === v ? 'on' : ''}">${esc(l)}</button>`)
         .join('')}</div></div>`)
       .join('');
@@ -321,8 +327,10 @@ export class UI {
     const cur = equip === 'board' ? g.look.boardSkin || 'std' : g.look.skiSkin || 'std';
     $('#skinGrid').innerHTML = SKINS.map((sk) => {
       const owned = pr.skinOwned(sk.id);
+      // Oberseite und Belag nebeneinander
       const url = skinPreview(sk.id, equip, g.look.skis);
-      const art = equip === 'board' ? `<i style="background-image:url(${url})"></i>` : `<i style="background-image:url(${url})"></i><i style="background-image:url(${url})"></i>`;
+      const baseUrl = skinPreview(sk.id, equip, g.look.skis, 'base');
+      const art = `<i style="background-image:url(${url})"></i><i class="base" style="background-image:url(${baseUrl})"></i>`;
       const price = owned ? `<span class="price have">${cur === sk.id ? 'Ausgerüstet' : 'Im Besitz'}</span>`
         : sk.stars ? `<span class="price">★ ${sk.stars} Sterne</span>` : `<span class="price">${coin(sk.price)}</span>`;
       const cls = ['skin-card', cur === sk.id ? 'on' : '', owned ? '' : 'locked', sk.glow ? 'glow' : '', sk.holo ? 'holo' : '', sk.metal >= 0.9 || sk.id === 'ice' ? 'metal' : ''].join(' ');

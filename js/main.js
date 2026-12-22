@@ -5,9 +5,10 @@ import { World } from './world/world.js';
 import { EndlessWorld, EndlessView } from './world/endless.js';
 import { TerrainRenderer } from './world/terrain.js';
 import { Scenery } from './world/scenery.js';
-import { SkierModel, DEFAULT_LOOK } from './player/skier-model.js';
+import { SkierModel, upgradeLook } from './player/skier-model.js';
 import { Skier } from './player/skier.js';
 import { makeGearEnv } from './player/skins.js';
+import { GearShowcase } from './player/gear.js';
 import { ChaseCamera, MenuCamera, ShowcaseCamera } from './game/camera.js';
 import { SnowSpray, Snowfall } from './game/particles.js';
 import { AudioEngine } from './core/audio.js';
@@ -30,7 +31,7 @@ class Game {
   constructor() {
     this.tracks = TRACKS;
     this.settings = { ...defaultSettings(), ...store.get('settings', {}) };
-    this.look = { ...DEFAULT_LOOK, ...store.get('look', {}) };
+    this.look = upgradeLook(store.get('look', {}));
     this.playerName = account.current?.nick || store.get('name', '');
     this.board = new LocalLeaderboard();
     this.trackDef = trackById(store.get('track', TRACKS[0].id));
@@ -171,6 +172,7 @@ class Game {
     this.model.root.traverse((o) => { if (o.isMesh) o.castShadow = q.shadows; });
     this.model.root.scale.setScalar(this.cheats.size);
     scene.add(this.model.root);
+    this.gearShow = new GearShowcase(scene);
     this.skier = new Skier(this.world, this.model, this.skierHooks());
     this.skier.cheat = this.cheats;
     this.pickups = new Pickups(this.world, scene);
@@ -233,6 +235,7 @@ class Game {
       this.audio.setMusic(this.settings.menuMusic);
       this.audio.silenceRide();
     }
+    this.gearShow?.setVisible(id === 'inventory');
     if (id === 'rider' || id === 'inventory') {
       this.mode = 'rider';
       this.placeAtStart();
@@ -346,7 +349,10 @@ class Game {
     this.mode = 'countdown';
     this.lastCount = null;
     if (!store.get('seenHelp2', false)) {
-      const tip = this.touchEnabled() ? 'Boost-Knopf halten, wenn die blaue Leiste gefüllt ist' : 'Halte W für Tempo · Shift zündet den Boost';
+      const boost = !!this.settings.boost;
+      const tip = this.touchEnabled()
+        ? (boost ? 'Boost-Knopf halten, wenn die blaue Leiste gefüllt ist' : 'Lenkhilfe und Boost findest du in den Einstellungen')
+        : (boost ? 'Halte W für Tempo · Shift zündet den Boost' : 'W = Hocke für Tempo · S bremsen · A/D lenken');
       this.ui.toast(MODES[m].name, tip, 4);
       store.set('seenHelp2', true);
     } else {
@@ -461,7 +467,7 @@ class Game {
     return {
       onTakeoff: (jumped) => { this.audio.jump(jumped); },
       onLand: ({ quality, impact, result, small }) => {
-        this.audio.land(impact, quality);
+        this.audio.land(impact, quality, 1 - (this.skier.surf?.piste ?? 1));
         if (this.settings.cameraShake) this.chase.kick(Math.min(0.12, impact * 0.006));
         if (!small || impact > 6) this.burstAtFeet(Math.min(40, 8 + impact * 2));
         if (result && this.mode === 'play') {
@@ -540,7 +546,8 @@ class Game {
       sk.animate(dt, NO_INPUT);
     } else if (this.mode === 'rider') {
       sk.animate(dt, NO_INPUT);
-      this.showcase.update(dt, sk.pos);
+      if (this.ui.current === 'inventory') this.gearShow.update(dt, this.camera, this.model.root, this.look, SkierModel.envMap);
+      else this.showcase.update(dt, sk.pos);
     } else if (this.mode === 'countdown') {
       this.race.countdown -= dt;
       const n = Math.ceil(this.race.countdown - 0.2);
@@ -587,7 +594,7 @@ class Game {
     }
     const riding = this.mode === 'play' || this.mode === 'finished';
     if (riding) {
-      this.audio.ride({ speed: sk.speed, contact: sk.grounded && sk.state !== 'crash' && !sk.grind ? 1 : 0, skid: sk.skid || 0, active: true });
+      this.audio.ride({ speed: sk.speed, contact: sk.grounded && sk.state !== 'crash' && !sk.grind ? 1 : 0, skid: sk.skid || 0, active: true, powder: 1 - (sk.surf?.piste ?? 1), ice: sk.surf?.ice || 0, edge: sk.edge || 0, air: !sk.grounded && sk.state === 'ride' && !sk.grind });
     }
     if (this.race && (riding || this.mode === 'countdown')) {
       const r = this.race;
@@ -630,7 +637,7 @@ class Game {
       });
       // Tempo-Effekte und Zusatzgeräusche
       const kmh = sk.state === 'crash' ? 0 : sk.speed * 3.6;
-      const fx = this.settings.speedFx && riding ? Math.min(0.9, Math.max(0, (kmh - 75) / 60) * 0.7 + (sk.boosting ? 0.45 : 0)) : 0;
+      const fx = this.settings.speedFx && riding ? Math.min(0.9, Math.max(0, (kmh - 55) / 55) * 0.75 + (sk.boosting ? 0.45 : 0)) : 0;
       this.ui.speedFx(fx, sk.boosting);
       const rumble = r.mode === 'avalanche' && riding ? Math.max(0, 1 - (r.gap ?? 100) / 140) : 0;
       this.ui.avaFx(r.mode === 'avalanche' && this.mode === 'play' ? Math.max(0, 1 - (r.gap ?? 100) / 55) * 0.85 : 0);
@@ -642,7 +649,7 @@ class Game {
         v.y += 0.5;
         this.spray.emit(p0, v, Math.ceil(4 * k), 3, 0.6, 1.2);
       }
-      this.audio.extras({ grind: sk.grind ? 1 : 0, rumble, boost: sk.boosting ? 1 : 0, speed: sk.speed });
+      this.audio.extras({ grind: sk.grind ? 1 : 0, rumble, boost: sk.boosting ? 1 : 0, speed: sk.speed, box: sk.grind?.rail?.style === 'box' });
       if (r.mode === 'avalanche' && this.settings.cameraShake && riding) this.chase.kick(rumble * rumble * dt * 0.6);
       this.ui.setAir(!sk.grounded && sk.state === 'ride');
       // Trick-Anzeige während des Sprungs

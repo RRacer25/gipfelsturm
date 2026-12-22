@@ -153,10 +153,41 @@ export function addWind(material, uniforms, looseness = 1) {
 
 // Farbmuster der Jacke als Textur für die Drehkörper-Jacke (u = rundherum ab vorne, v = unten → oben).
 // pattern: 'solid' | 'split' (diagonal zweifarbig) | 'block' (Brustband) | 'stripe' (Streifen + Seitenteile)
+// style: Nähte und Reißverschlüsse der Jackenart ('shell' | 'anorak' | 'puffer')
 const patCache = new Map();
-export function jacketPattern(pattern, main, accent, trim) {
+// Abstand eines Punkts (u, v) zu einer Strecke, u gestreckt (Umfang ist länger als die Höhe)
+function segD(u, v, u0, v0, u1, v1) {
+  const k = 1.6;
+  const px = (u - u0) * k, py = v - v0, dx = (u1 - u0) * k, dy = v1 - v0;
+  const t = Math.max(0, Math.min(1, (px * dx + py * dy) / (dx * dx + dy * dy)));
+  return Math.hypot(px - dx * t, py - dy * t);
+}
+function seams(style, u, v, xs) {
+  const du = Math.min(u, 1 - u), um = u > 0.5 ? 1 - u : u; // um: gespiegelt auf die linke Seite
+  if (Math.abs(Math.abs(xs) - 1) < 0.0009) return 0.82; // Seitennähte
+  if (style === 'puffer') {
+    if (du < 0.006) return 0.12;
+    const f = (v * 7.5) % 1;
+    if (f < 0.05 && v < 0.93) return 0.62; // Steppnähte der Kammern
+    return 1;
+  }
+  if (style === 'anorak') {
+    if (v > 0.72 && Math.abs(u - 0.035) < 0.005) return 0.12; // halber Seitenreißverschluss
+    if (v > 0.72 && Math.abs(u - 0.06) < 0.003) return 0.75;
+    if (Math.abs(v - 0.86 + 0.04 * Math.abs(xs)) < 0.004) return 0.78;
+    return 1;
+  }
+  // Shell: durchgehender Reißverschluss mit Abdeckleiste, Brust- und Seitentaschen, Schulterpasse
+  if (du < 0.006) return 0.12;
+  if (Math.abs(du - 0.022) < 0.0025) return 0.8;
+  if (u < 0.5 && segD(u, v, 0.055, 0.8, 0.12, 0.66) < 0.006) return 0.15;
+  if (segD(um, v, 0.135, 0.44, 0.165, 0.24) < 0.006) return 0.15;
+  if (Math.abs(v - 0.84 + 0.05 * Math.abs(xs)) < 0.004) return 0.85;
+  return 1;
+}
+export function jacketPattern(pattern, main, accent, trim, style = 'shell') {
   if (!hasDom) return null;
-  const key = `${pattern}|${main}|${accent}|${trim}`;
+  const key = `${pattern}|${main}|${accent}|${trim}|${style}`;
   if (patCache.has(key)) return patCache.get(key);
   const S = 256;
   const c = document.createElement('canvas');
@@ -186,7 +217,9 @@ export function jacketPattern(pattern, main, accent, trim) {
         if ((v > 0.6 && v < 0.635) || (v > 0.67 && v < 0.705)) p = T;
       }
       const i = (py * S + px) * 4;
-      img.data[i] = p[0]; img.data[i + 1] = p[1]; img.data[i + 2] = p[2]; img.data[i + 3] = 255;
+      const k = seams(style, u, v, xs);
+      const lo = k < 0.3 ? 22 : 0; // Reißverschluss: fast schwarz
+      img.data[i] = lo + p[0] * k; img.data[i + 1] = lo + p[1] * k; img.data[i + 2] = lo + p[2] * k; img.data[i + 3] = 255;
     }
   }
   g.putImageData(img, 0, 0);
