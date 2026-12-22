@@ -35,10 +35,11 @@
       <button class="primary" data-go="modes"><b>Spielen</b><small id="menuPlaySub">Adlerkamm</small></button>
       <button data-go="tracks"><b>Streckenauswahl</b></button>
       <button data-go="rider"><b>Charakter</b></button>
+      <button data-go="inventory"><b>Inventar</b><small id="menuInvSub">Ski · Snowboard · Skins</small></button>
       <button data-go="board"><b>Bestenliste</b></button>
       <button data-go="settings"><b>Einstellungen</b></button>
     </nav>
-    <p class="keys-hint" id="keysHint">W beschleunigen · S bremsen · A/D lenken · Leertaste springen · Pfeile für Tricks · Shift Boost · R Checkpoint</p>
+    <p class="keys-hint" id="keysHint">W beschleunigen · S bremsen · A/D lenken · Leertaste springen · Pfeile für Tricks · Shift Boost · R Checkpoint · C Kamera</p>
     <p class="wallet" id="menuWallet"></p>
   </div>
   <aside class="track-card" id="menuTrack"></aside>
@@ -103,6 +104,17 @@
   </div>
 </section>
 
+<!-- Inventar: Ski oder Snowboard, Skins -->
+<section id="inventory" class="screen side-screen">
+  <div class="panel side inv-panel">
+    <header><button class="back" data-go="menu" aria-label="Zurück">‹</button><h2>Inventar</h2><span class="hdr-sub" id="invWallet"></span></header>
+    <div class="equip-pick" id="equipPick"></div>
+    <h3 class="inv-h" id="invSkinTitle">Ski-Skins</h3>
+    <div class="skin-grid" id="skinGrid"></div>
+    <p class="note" id="invMsg">Skins kaufst du einmal und kannst sie auf Ski und Snowboard nutzen. Besondere Skins gibt es für Sterne.</p>
+  </div>
+</section>
+
 <!-- Bestenliste -->
 <section id="board" class="screen panel-screen">
   <div class="panel">
@@ -162,7 +174,11 @@
     <div class="hud-progress"><div class="track" id="hudTrack"><i id="hudFill"></i><span id="hudGhost" class="ghost-dot"></span><span id="hudAva" class="ava-mark"></span><span id="hudDot"></span></div>
       <div id="hudMode" class="hud-mode"></div></div>
     <div class="hud-score"><b id="hudScore">0</b><small id="hudCombo">Punkte</small><span class="coins" id="hudCoins">0</span></div>
+    <div class="hud-btns">
+    <button id="btnCam" class="hud-btn" aria-label="Kamera wechseln" title="Kamera wechseln (C)"><svg viewBox="0 0 24 24" width="22" height="22"><path d="M4 8h3l2-2.5h6L17 8h3v11H4z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><circle cx="12" cy="13.5" r="3.4" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>
+    <button id="btnAdmin" class="hud-btn admin" aria-label="Admin-Panel" title="Admin-Panel (Y)" hidden><svg viewBox="0 0 24 24" width="22" height="22"><path d="M3 18l1.5-10 5 4.5L12 5l2.5 7.5 5-4.5L21 18z" fill="currentColor"/></svg></button>
     <button id="btnPause" class="hud-btn" aria-label="Pause">❚❚</button>
+    </div>
   </div>
   <div id="trickPop" class="trick-pop"></div>
   <div id="toast" class="toast"></div>

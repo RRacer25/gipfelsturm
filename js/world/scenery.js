@@ -382,7 +382,7 @@ export class Scenery {
       const s = slope > 0.18 ? 1.2 + rnd() * 3.5 : 0.5 + rnd() * 1.4;
       const v = Math.floor(rnd() * 3);
       lists[v].push({ x, z, y: w.gridHeight(x, z) - s * 0.25, s, r: rnd() * 6.28 });
-      if (e < 50) w.colliders.add({ x, z, r: s * 0.85, h: s * 1.2, type: 'rock' });
+      if (e < 50) w.colliders.add({ x, z, r: s * 0.85, h: s * 0.5, type: 'rock', dome: { s, sink: s * 0.25 } });
     }
     // große Felsen im Streckenbereich (aus der Streckendefinition)
     for (const c of w.colliders.list) {

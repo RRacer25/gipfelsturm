@@ -4,6 +4,7 @@ import { QUALITY } from '../core/settings.js';
 import { MODES, SPECIALS, priceOf, MEDAL_LABEL } from '../game/progress.js';
 import { account } from '../core/account.js';
 import { store as storeRef } from '../core/storage.js';
+import { SKINS, EQUIP, skinPreview, skinById } from '../player/skins.js';
 
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -75,6 +76,8 @@ export class UI {
       game.startRun(b.dataset.mode);
     });
     $('#btnPause').addEventListener('click', () => game.action('pause'));
+    $('#btnCam').addEventListener('click', (e) => { e.currentTarget.blur(); game.cycleCamera(); });
+    $('#btnAdmin').addEventListener('click', (e) => { e.currentTarget.blur(); game.openAdmin(); });
     $('#btnRespawn').addEventListener('click', () => game.action('checkpoint'));
     $('#btnRespawn').addEventListener('touchstart', (e) => { e.preventDefault(); game.action('checkpoint'); }, { passive: false });
     $('#riderName').addEventListener('input', (e) => game.setName(e.target.value));
@@ -110,6 +113,7 @@ export class UI {
     if (id === 'modes') this.renderModes();
     if (id === 'tracks') this.renderTracks();
     if (id === 'rider') this.renderRider();
+    if (id === 'inventory') this.renderInventory();
     if (id === 'board') {
       for (const x of $('#boardTabs').children) x.classList.toggle('on', x.dataset.by === 'time');
       this.renderBoard('time');
@@ -122,6 +126,7 @@ export class UI {
   setHud(on, touch) {
     $('#hud').classList.toggle('show', on);
     $('#touch').classList.toggle('show', on && touch);
+    $('#btnAdmin').hidden = !this.game.canAdmin();
   }
 
   progress(p, text) {
@@ -266,6 +271,58 @@ export class UI {
         for (const x of document.querySelectorAll(`[data-look="${key}"]`)) x.classList.toggle('on', x === b);
       };
     }
+  }
+
+  // ---------- Inventar ----------
+  renderInventory() {
+    const g = this.game;
+    const pr = g.progress;
+    const equip = g.look.equip === 'board' ? 'board' : 'ski';
+    $('#invWallet').innerHTML = `${coin(pr.coins)} · <span class="stars-inline">★</span> ${pr.totalStars()}`;
+    const icon = {
+      ski: '<svg viewBox="0 0 40 40"><path d="M12 4c2 0 2.5 2 2.5 4L15 36h-4l.5-28c0-2 .5-4 .5-4z M28 4c-2 0-2.5 2-2.5 4L25 36h4l-.5-28c0-2-.5-4-.5-4z" fill="currentColor"/></svg>',
+      board: '<svg viewBox="0 0 40 40"><rect x="13" y="3" width="14" height="34" rx="7" fill="currentColor"/><rect x="15" y="12" width="10" height="3" rx="1" fill="#10161e"/><rect x="15" y="25" width="10" height="3" rx="1" fill="#10161e"/></svg>',
+    };
+    $('#equipPick').innerHTML = Object.values(EQUIP).map((e) => `<button data-equip="${e.id}" class="${equip === e.id ? 'on' : ''}"><b>${icon[e.id]}${esc(e.name)}</b><small>${esc(e.desc)}</small></button>`).join('');
+    for (const b of document.querySelectorAll('[data-equip]')) {
+      b.onclick = () => {
+        g.audio.click();
+        g.setLook({ equip: b.dataset.equip });
+        this.renderInventory();
+      };
+    }
+    $('#invSkinTitle').textContent = equip === 'board' ? 'Snowboard-Skins' : 'Ski-Skins';
+    const cur = equip === 'board' ? g.look.boardSkin || 'std' : g.look.skiSkin || 'std';
+    $('#skinGrid').innerHTML = SKINS.map((sk) => {
+      const owned = pr.skinOwned(sk.id);
+      const url = skinPreview(sk.id, equip, g.look.skis);
+      const art = equip === 'board' ? `<i style="background-image:url(${url})"></i>` : `<i style="background-image:url(${url})"></i><i style="background-image:url(${url})"></i>`;
+      const price = owned ? `<span class="price have">${cur === sk.id ? 'Ausgerüstet' : 'Im Besitz'}</span>`
+        : sk.stars ? `<span class="price">★ ${sk.stars} Sterne</span>` : `<span class="price">${coin(sk.price)}</span>`;
+      const cls = ['skin-card', cur === sk.id ? 'on' : '', owned ? '' : 'locked', sk.glow ? 'glow' : '', sk.holo ? 'holo' : '', sk.metal >= 0.9 || sk.id === 'ice' ? 'metal' : ''].join(' ');
+      const fx = sk.glow ? 'LEUCHTET' : sk.holo ? 'HOLO' : sk.metal >= 0.9 ? 'CHROM' : '';
+      return `<button class="${cls}" data-skin="${sk.id}" title="${esc(sk.desc)}">${fx ? `<span class="tag fx">${fx}</span>` : ''}<div class="art ${equip}">${art}</div><b>${esc(sk.name)}</b>${price}</button>`;
+    }).join('');
+    for (const b of document.querySelectorAll('[data-skin]')) {
+      b.onclick = () => {
+        g.audio.click();
+        const id = b.dataset.skin;
+        const sk = skinById(id);
+        if (!pr.skinOwned(id)) {
+          if (sk.stars) return this.invMsg(`${sk.name} wird mit ${sk.stars} Sternen freigeschaltet (du hast ${pr.totalStars()}).`);
+          if (!pr.buySkin(id)) return this.invMsg(`${sk.name} kostet ${sk.price} Münzen, du hast ${pr.coins}.`);
+          g.audio.coin(true);
+        }
+        g.setLook(equip === 'board' ? { boardSkin: id } : { skiSkin: id });
+        this.renderInventory();
+        this.invMsg(`${sk.name}: ${sk.desc}`, true);
+      };
+    }
+  }
+
+  invMsg(text, ok = false) {
+    const el = $('#invMsg');
+    if (el) { el.textContent = text; el.style.color = ok ? '' : '#ffd04d'; }
   }
 
   riderMsg(text) {
@@ -594,7 +651,7 @@ export class UI {
     $('#hudCoins').textContent = coins;
     const kmh = Math.round(speed * 3.6);
     $('#hudSpeed').textContent = kmh;
-    $('#speedArc').style.strokeDashoffset = String(157 * (1 - Math.min(1, kmh / 140)));
+    $('#speedArc').style.strokeDashoffset = String(157 * (1 - Math.min(1, kmh / 170)));
     $('#fps').textContent = fps ? `${fps} FPS` : '';
     if (this.cpEls) this.cpEls.forEach((el, i) => el.classList.toggle('done', doneCps.has(i)));
     const hm = $('#hudMode');

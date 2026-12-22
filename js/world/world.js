@@ -650,7 +650,7 @@ export class World {
       if (o.kind === 'tree') {
         this.colliders.add({ x: o.x, z: o.z, r: 0.35 + 0.25 * o.scale, h: 8 * o.scale, type: 'tree', pisteTree: true, scale: o.scale });
       } else {
-        this.colliders.add({ x: o.x, z: o.z, r: o.scale * 0.85, h: o.scale * 1.4, type: 'rock', big: true, scale: o.scale });
+        this.colliders.add({ x: o.x, z: o.z, r: o.scale * 0.85, h: o.scale * 0.45, type: 'rock', big: true, scale: o.scale, dome: { s: o.scale, sink: o.scale * 0.3 } });
       }
     }
   }

@@ -41,6 +41,17 @@ Nur das Konto **RRacer25** sieht im Menü den Knopf „Owner-Panel“. Der Serve
 - Blauer Haken (verifiziert): wird hinter dem Namen angezeigt, z. B. in der Online-Bestenliste und beim Konto
 - Protokoll aller Owner-Aktionen
 
+### Admin-Panel im Spiel (Taste Y)
+
+Für den Owner öffnet **Y** (oder die Krone oben rechts im Spiel) das Admin-Panel. Die Fahrt hält an, solange es offen ist. Alles wirkt nur im eigenen Spiel; eine Fahrt, in der ein Werkzeug an war, wird **nicht gewertet** und kommt in keine Bestenliste.
+
+- Fliegen (W/S Tempo, A/D drehen, Leertaste hoch, Shift runter, Pfeile für Flips), Unverwundbar, Zeitlupe, Endlos-Boost, Lawine stoppen
+- Tempo ×1,5 bis ×3, Schwerkraft (Mond, Schwebe, Schwer), Sprungkraft bis „Rakete“, Größe von Mini bis Titan
+- Teleport zum Start, zum nächsten Checkpoint, zur nächsten Schanze oder vors Ziel
+- +1.000 Münzen, alles freischalten, alles aus; „Spieler verwalten“ öffnet das Owner-Panel
+
+Später soll das Panel auch für Moderatoren gehen (Stelle: `canAdmin()` in `js/main.js`).
+
 ### Kostenlos bei Cloudflare betreiben
 
 1. Bei https://dash.cloudflare.com anmelden (dasselbe Konto wie für Apfeljagd geht).
@@ -63,6 +74,8 @@ Lokal testen: `npm run cf:dev`. Weitere Seiten, die die API nutzen dürfen, steh
 | Shift (halten) | „Boost“ | Boost (füllt sich durch Tricks, knappe Ausweicher, Münzen) |
 | R | ↶ | Zum letzten Checkpoint |
 | Esc / P | ❚❚ | Pause |
+| C | Kamera-Knopf | Kamera: hinter dem Fahrer, Ego-Sicht, schräg von oben |
+| Y | Krone | Admin-Panel (nur Owner) |
 
 Punkte gibt es nur für gelandete Sprünge. Lässt du die Dreh-Taste los, rastet der Fahrer in die nächste saubere Lage ein. Wer zu weit dreht oder quer aufkommt, stürzt.
 
@@ -72,6 +85,7 @@ Punkte gibt es nur für gelandete Sprünge. Lässt du die Dreh-Taste los, rastet
 - **Trick-Attacke**: 90 Sekunden lang so viele Punkte wie möglich. Goldene Tore geben 5 s extra.
 - **Lawinen-Flucht**: Eine Lawine rollt hinter dir her. Goldene Tore werfen sie zurück.
 - Pro Strecke gibt es 3 Herausforderungen (Sterne). Münzen und Sterne schalten Farben und Spezial-Ausrüstung frei (Menü „Charakter“).
+- **Inventar**: Ski oder Snowboard wählen. Das Snowboard springt höher, dreht schneller und lenkt weicher. Dazu 13 Skins mit Mustern, Leuchten (Neon, Lava, Polarlicht), Hologramm-Schimmer und Gold-Chrom; einmal gekauft, gelten sie für Ski und Board.
 - Strecken: **Adlerkamm** (schwer) und **Snowpark Sonnhang** (Kicker, Rails zum Grinden, Abendlicht).
 
 ## Projektaufbau

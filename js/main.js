@@ -6,6 +6,7 @@ import { TerrainRenderer } from './world/terrain.js';
 import { Scenery } from './world/scenery.js';
 import { SkierModel, DEFAULT_LOOK } from './player/skier-model.js';
 import { Skier } from './player/skier.js';
+import { makeGearEnv } from './player/skins.js';
 import { ChaseCamera, MenuCamera, ShowcaseCamera } from './game/camera.js';
 import { SnowSpray, Snowfall } from './game/particles.js';
 import { AudioEngine } from './core/audio.js';
@@ -41,9 +42,33 @@ class Game {
     this.progress = new Progress();
     this.modeId = store.get('mode', 'race');
     // bereits getragene Ausrüstung gilt als gekauft
-    for (const [k, c] of Object.entries(this.look)) this.progress.grant(k, c);
+    for (const [k, c] of Object.entries(this.look)) if (typeof c === 'string' && c[0] === '#') this.progress.grant(k, c);
     this.recorder = new GhostRecorder();
     this.nearBuf = [];
+    // Admin-Werkzeuge (nur Owner, Taste Y). Fahrten mit aktiven Cheats kommen nicht in die Bestenlisten.
+    this.cheats = { fly: false, god: false, speed: 1, gravity: 1, jump: 1, turn: 1, slowmo: false, infBoost: false, size: 1, freezeAva: false };
+  }
+
+  cheatsActive() {
+    const c = this.cheats;
+    return c.fly || c.god || c.speed !== 1 || c.gravity !== 1 || c.jump !== 1 || c.slowmo || c.infBoost || c.size !== 1 || c.freezeAva;
+  }
+
+  canAdmin() {
+    // später auch für Moderatoren freischalten: account.current?.role === 'mod'
+    return !!(account.isOwner && account.current);
+  }
+
+  openAdmin() {
+    if (!this.canAdmin()) return;
+    import('./ui/admin.js').then((m) => m.toggleAdmin(this));
+  }
+
+  cycleCamera() {
+    if (!this.chase) return;
+    const v = this.chase.cycle();
+    this.updateSettings({ camView: v });
+    if (this.mode === 'play' || this.mode === 'countdown' || this.mode === 'finished') this.ui.toast('Kamera', ChaseCamera.VIEWS[v], 1.2);
   }
 
   async init() {
@@ -51,7 +76,12 @@ class Game {
     this.setupRenderer();
     this.touch = new TouchControls(document.getElementById('touch'), this.input);
     this.input.on('respawn', () => this.action('checkpoint'));
-    this.input.on('pause', () => this.action(this.mode === 'paused' ? 'resume' : 'pause'));
+    this.input.on('pause', () => {
+      if (document.getElementById('admin')?.classList.contains('show')) return this.openAdmin();
+      this.action(this.mode === 'paused' ? 'resume' : 'pause');
+    });
+    this.input.on('camera', () => this.cycleCamera());
+    this.input.on('admin', () => this.openAdmin());
     // Ton erst nach einer Nutzeraktion erlaubt
     const unlock = () => {
       this.audio.unlock();
@@ -78,6 +108,7 @@ class Game {
     r.toneMappingExposure = 1.0;
     r.shadowMap.type = q.shadowSize >= 2048 ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
     this.renderer = r;
+    SkierModel.envMap = makeGearEnv(r);
     this.camera = new THREE.PerspectiveCamera(64, innerWidth / innerHeight, 0.25, 6000);
     this.resize();
   }
@@ -128,9 +159,12 @@ class Game {
     this.ui.progress(0.9, 'Fahrer macht sich bereit');
     await frame();
     this.model = new SkierModel(this.look);
+    this.model.castShadow = q.shadows;
     this.model.root.traverse((o) => { if (o.isMesh) o.castShadow = q.shadows; });
+    this.model.root.scale.setScalar(this.cheats.size);
     scene.add(this.model.root);
     this.skier = new Skier(this.world, this.model, this.skierHooks());
+    this.skier.cheat = this.cheats;
     this.pickups = new Pickups(this.world, scene);
     this.live = new LiveTrack(this.world, scene);
     this.avalanche = new Avalanche(this.world, scene);
@@ -140,7 +174,9 @@ class Game {
     this.snowfall = q.snowfall ? new Snowfall(scene, q.snowfall) : null;
     this.chase = new ChaseCamera(this.camera, this.world);
     this.chase.shakeEnabled = this.settings.cameraShake;
+    this.chase.model = this.model;
     this.applyCamDistance();
+    this.chase.setView(this.settings.camView || 0);
     this.menuCam = new MenuCamera(this.camera, this.world);
     this.showcase = new ShowcaseCamera(this.camera);
     this.placeAtStart();
@@ -168,8 +204,9 @@ class Game {
 
   applyCamDistance() {
     const k = this.settings.cameraDistance;
-    this.chase.distance = 6.2 * k;
-    this.chase.height = 2.3 * (0.6 + 0.4 * k);
+    const size = this.cheats.size;
+    this.chase.distance = 6.2 * k * Math.max(1, size * 0.8);
+    this.chase.height = 2.3 * (0.6 + 0.4 * k) * Math.max(1, size * 0.8);
   }
 
   placeAtStart() {
@@ -187,7 +224,7 @@ class Game {
       this.audio.setMusic(this.settings.menuMusic);
       this.audio.silenceRide();
     }
-    if (id === 'rider') {
+    if (id === 'rider' || id === 'inventory') {
       this.mode = 'rider';
       this.placeAtStart();
     }
@@ -273,7 +310,7 @@ class Game {
       mode: m, time: 0, cp: null, done: new Set(), crashes: 0, maxSpeed: 0, bestTrick: null,
       countdown: 3.2, lastLoc: null, offTimer: 0, crashTimer: 0, finished: false,
       boost: 0.35, near: new Map(), nearCool: 0, timeLeft: m === 'tricks' ? 90 : 0, bonusTime: 0, gates: 0,
-      maxProgress: 0,
+      maxProgress: 0, cheated: this.cheatsActive(),
     };
     this.avalanche.group.visible = m === 'avalanche';
     this.avalanche.reset(this.world.start.progress);
@@ -432,12 +469,14 @@ class Game {
     requestAnimationFrame(tick);
   }
 
-  frame(dt) {
+  frame(realDt) {
     if (this.mode === 'loading') return;
+    // Zeitlupe (Admin) verlangsamt die Spielwelt, nicht die Bildrate
+    const dt = this.cheats.slowmo && (this.mode === 'play' || this.mode === 'finished') ? realDt * 0.35 : realDt;
     const c = this.input.poll();
     const sk = this.skier;
     this.fps.frames++;
-    this.fps.t += dt;
+    this.fps.t += realDt;
     if (this.fps.t >= 0.5) {
       this.fps.value = Math.round(this.fps.frames / this.fps.t);
       this.fps.frames = 0;
@@ -587,6 +626,8 @@ class Game {
     const can = sk.state === 'ride' && r.boost > 0.01;
     const was = sk.boosting;
     sk.boosting = !!(c.boost && can);
+    if (this.cheats.infBoost) r.boost = 1;
+    if (this.cheats.fly) sk.boosting = false; // im Flug ist Shift „runter“
     if (sk.boosting) r.boost = Math.max(0, r.boost - dt * 0.3);
     if (sk.boosting && !was) {
       this.audio.boostStart();
@@ -640,9 +681,10 @@ class Game {
       if (r.timeLeft <= 0) return this.finishRun('time');
     }
     if (r.mode === 'race') this.recorder.sample(r.time, this.model.root, sk.vis.crouch);
+    if (this.cheatsActive()) r.cheated = true;
     if (r.mode === 'avalanche') {
       const prog = r.lastLoc ? r.lastLoc.progress : 0;
-      r.gap = this.avalanche.update(dt, prog);
+      r.gap = this.avalanche.update(this.cheats.freezeAva ? 0 : dt, prog);
       if (r.gap < 2.5) return this.caughtByAvalanche();
     }
     if (sk.state === 'crash') {
@@ -693,17 +735,17 @@ class Game {
       if (loc.path === f.path && prev.s < f.s && loc.s >= f.s && loc.edge < 10) this.finishRun('finish');
     }
     // Abseits der Strecke
-    const off = !loc || loc.edge > 45;
+    const off = !this.cheats.fly && (!loc || loc.edge > 45);
     r.offTimer = off ? r.offTimer + dt : 0;
     if (off && r.offTimer > 1) this.ui.toast('Zurück zur Piste', r.mode === 'avalanche' ? 'Die Lawine kommt!' : 'R bringt dich zum letzten Checkpoint', 0.3);
-    if (!loc || loc.edge > 130) {
+    if (off && (!loc || loc.edge > 130)) {
       if (r.offTimer > 2) r.mode === 'avalanche' ? this.respawnHere() : this.respawn();
     }
   }
 
   caughtByAvalanche() {
     const r = this.race;
-    this.skier.doCrash('Von der Lawine erwischt', true);
+    this.skier.doCrash('Von der Lawine erwischt', true, true);
     this.audio.caught();
     if (this.settings.cameraShake) this.chase.kick(0.35);
     this.burstAtFeet(80);
@@ -728,6 +770,25 @@ class Game {
     const score = Math.round(sk.tricks.score);
     const coins = this.pickups.collectedValue;
     const name = this.playerName || 'Fahrer';
+    if (r.cheated) {
+      // Admin-Fahrt: nichts speichern, nichts in Bestenlisten
+      const res = {
+        track: track.name, mode: r.mode, title: 'Admin-Fahrt', bestLine: 'Mit Admin-Werkzeugen gefahren – nicht gewertet, keine Bestenliste.',
+        trickLine: r.bestTrick ? `Bester Trick: ${r.bestTrick.name} (${r.bestTrick.points.toLocaleString('de-DE')} Punkte)` : '', nextMedal: '',
+        stats: [['Zeit', fmtTime(shown)], ['Punkte', score.toLocaleString('de-DE')], ['Höchsttempo', `${Math.round(r.maxSpeed * 3.6)} km/h`], ['Stürze', String(r.crashes)]],
+        eval: { newStars: [], medal: null, newMedal: false, earned: 0, breakdown: [], stars: this.progress.stars(track.id) },
+      };
+      setTimeout(() => {
+        if (this.mode !== 'finished') return;
+        this.ui.countdown('');
+        this.ui.setHud(false);
+        this.audio.silenceRide();
+        this.ui.showFinish(res);
+        const o = document.getElementById('finOnline');
+        if (o) o.textContent = '';
+      }, 2200);
+      return;
+    }
     const ctx = {
       mode: r.mode, finished: reached, crashes: r.crashes, bestTrick: r.bestTrick?.points || 0,
       coins, score, grindTime: sk.tricks.grindTime || 0, escaped: r.mode === 'avalanche' && reached, time: shown,

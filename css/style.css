@@ -380,3 +380,57 @@ kbd { display: inline-block; min-width: 24px; padding: 2px 6px; margin-right: 4p
 .rank-tag.mod { background: rgba(80, 170, 255, 0.2); color: #8fc8ff; }
 .rank-tag.owner { background: rgba(212, 175, 55, 0.25); color: #ffd965; }
 .acct-actions button .vbadge { font-size: 15px; }
+
+/* ---------- Kamera- und Admin-Knopf im HUD ---------- */
+.hud-btns { display: flex; gap: 8px; pointer-events: auto; }
+.hud-btn svg { display: block; margin: auto; }
+.hud-btn.admin { color: #ffd04d; border-color: rgba(255, 208, 77, 0.5); }
+
+/* ---------- Inventar ---------- */
+.inv-panel { width: min(460px, 52vw); }
+.equip-pick { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 4px 0 14px; }
+.equip-pick button { text-align: left; padding: 12px; border-radius: 14px; background: var(--glass-2); border: 2px solid var(--line); min-height: 96px; display: flex; flex-direction: column; gap: 6px; }
+.equip-pick button.on { border-color: #fff; background: rgba(255, 255, 255, 0.14); }
+.equip-pick button b { font: italic 800 20px/1 var(--head); display: flex; align-items: center; gap: 8px; }
+.equip-pick button small { font-size: 12.5px; opacity: 0.8; line-height: 1.3; }
+.equip-pick svg { width: 34px; height: 34px; flex: none; }
+.inv-h { font: italic 800 17px/1 var(--head); letter-spacing: 0.03em; margin: 6px 0 10px; }
+.skin-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 10px; }
+.skin-card { position: relative; border-radius: 14px; background: var(--glass-2); border: 2px solid var(--line); padding: 10px 6px 8px; display: flex; flex-direction: column; align-items: center; gap: 6px; min-height: 176px; overflow: hidden; }
+.skin-card:hover { border-color: rgba(255, 255, 255, 0.4); }
+.skin-card.on { border-color: #fff; box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.18), 0 8px 24px rgba(0, 0, 0, 0.35); }
+.skin-card .art { height: 112px; display: flex; gap: 7px; align-items: flex-end; justify-content: center; }
+.skin-card .art i { display: block; background-size: 100% 100%; box-shadow: 0 3px 10px rgba(0, 0, 0, 0.45), inset 0 0 0 1px rgba(255, 255, 255, 0.15); }
+.skin-card .art.ski i { width: 13px; height: 110px; border-radius: 7px 7px 4px 4px; }
+.skin-card .art.board i { width: 34px; height: 110px; border-radius: 17px; }
+.skin-card.glow .art i { box-shadow: 0 0 14px var(--glow, rgba(120, 220, 255, 0.6)), inset 0 0 0 1px rgba(255, 255, 255, 0.2); }
+.skin-card.holo .art i { animation: holo 3s linear infinite; }
+@keyframes holo { 0% { filter: hue-rotate(0deg) saturate(1.3); } 100% { filter: hue-rotate(360deg) saturate(1.3); } }
+.skin-card.metal .art i::after { content: ''; display: block; height: 100%; border-radius: inherit; background: linear-gradient(115deg, transparent 30%, rgba(255, 255, 255, 0.65) 45%, transparent 60%); background-size: 100% 300%; animation: shine 2.6s ease-in-out infinite; }
+@keyframes shine { 0% { background-position: 0 100%; } 100% { background-position: 0 -100%; } }
+.skin-card b { font: 800 13px/1.1 var(--head); text-align: center; }
+.skin-card .price { font: 700 12px/1 var(--head); color: #ffd04d; display: flex; gap: 4px; align-items: center; }
+.skin-card .price.have { color: #8fe3a8; }
+.skin-card.locked .art { opacity: 0.5; filter: grayscale(0.5); }
+.skin-card .tag { position: absolute; top: 6px; right: 6px; font: 800 10px/1 var(--head); padding: 3px 6px; border-radius: 6px; background: #fff; color: #10161e; letter-spacing: 0.04em; }
+.skin-card .tag.fx { left: 6px; right: auto; background: linear-gradient(90deg, #ff3bd4, #2fd3ff); color: #fff; }
+@media (max-width: 760px) { .inv-panel { width: min(520px, 94vw); } }
+
+/* ---------- Admin-Panel im Spiel ---------- */
+#admin { justify-content: flex-end; align-items: stretch; background: linear-gradient(270deg, rgba(6, 10, 16, 0.55), rgba(6, 10, 16, 0) 55%); pointer-events: auto; }
+#admin .panel { width: min(400px, 92vw); max-height: 100%; overflow-y: auto; margin: 12px; border: 1px solid rgba(255, 208, 77, 0.45); }
+#admin h2 { display: flex; align-items: center; gap: 8px; }
+#admin h2 svg { color: #ffd04d; }
+.adm-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.adm-tog { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; text-align: left; padding: 10px 12px; border-radius: 12px; background: var(--glass-2); border: 2px solid var(--line); min-height: 64px; }
+.adm-tog b { font: 800 14px/1.1 var(--head); }
+.adm-tog small { font-size: 11.5px; opacity: 0.75; line-height: 1.25; }
+.adm-tog.on { border-color: #ffd04d; background: rgba(255, 208, 77, 0.16); }
+.adm-tog.on b::after { content: ' · AN'; color: #ffd04d; }
+.adm-row { margin: 12px 0 6px; }
+.adm-row > span { display: block; font: 700 12px/1 var(--head); letter-spacing: 0.06em; text-transform: uppercase; opacity: 0.75; margin-bottom: 6px; }
+.adm-seg { display: flex; gap: 6px; flex-wrap: wrap; }
+.adm-seg button { flex: 1; min-width: 54px; padding: 8px 6px; border-radius: 10px; background: var(--glass-2); border: 2px solid var(--line); font: 800 13px/1 var(--head); min-height: 40px; }
+.adm-seg button.on { border-color: #ffd04d; color: #ffd04d; }
+.adm-note { font-size: 12px; opacity: 0.75; margin: 10px 0 0; line-height: 1.4; }
+.adm-warn { color: #ffd04d; }

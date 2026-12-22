@@ -1,6 +1,7 @@
 // Fortschritt: Münzkasse, freigeschaltete Ausrüstung, Sterne (Herausforderungen), Medaillen und Geister.
 
 import { store } from '../core/storage.js';
+import { skinById } from '../player/skins.js';
 
 export const MEDALS = ['bronze', 'silver', 'gold'];
 export const MEDAL_LABEL = { gold: 'Gold', silver: 'Silber', bronze: 'Bronze' };
@@ -57,7 +58,7 @@ export class Progress {
 
   isOwned(key, color, index) {
     const p = priceOf(key, color, index);
-    if (p.stars) return this.totalStars() >= p.stars;
+    if (p.stars) return this.totalStars() >= p.stars || !!this.owned[`${key}:${color}`];
     return p.coins === 0 || !!this.owned[`${key}:${color}`];
   }
 
@@ -74,6 +75,22 @@ export class Progress {
   grant(key, color) {
     if (this.owned[`${key}:${color}`]) return;
     store.set('owned', { ...this.owned, [`${key}:${color}`]: true });
+  }
+
+  // Skins für Ski und Snowboard: einmal gekauft, auf beiden nutzbar
+  skinOwned(id) {
+    const sk = skinById(id);
+    if (sk.stars) return this.totalStars() >= sk.stars || !!this.owned[`skin:${id}`];
+    return !sk.price || !!this.owned[`skin:${id}`];
+  }
+
+  buySkin(id) {
+    if (this.skinOwned(id)) return true;
+    const sk = skinById(id);
+    if (sk.stars || this.coins < sk.price) return false;
+    this.addCoins(-sk.price);
+    store.set('owned', { ...this.owned, [`skin:${id}`]: true });
+    return true;
   }
 
   medalFor(track, time) {

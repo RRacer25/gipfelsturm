@@ -30,6 +30,9 @@ export class Input {
         if (k === 'KeyR') this.emit('respawn');
         if (k === 'Escape' || k === 'KeyP') this.emit('pause');
         if (k === 'Enter') this.emit('confirm');
+        if (k === 'KeyC') this.emit('camera');
+        // nach Beschriftung, nicht Lage: auf deutschen Tastaturen liegt Y dort, wo englische Z haben
+        if (e.key === 'y' || e.key === 'Y') this.emit('admin');
       }
       this.keys.add(k);
     } else this.keys.delete(k);

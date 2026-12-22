@@ -15,24 +15,30 @@ const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 const damp = (cur, target, lambda, dt) => target + (cur - target) * Math.exp(-lambda * dt);
 
 export const PHYS = {
-  muPiste: 0.034,
+  muPiste: 0.028,
   muPowder: 0.11,
-  dragNormal: 0.0047,
-  dragTuck: 0.0029,
+  dragNormal: 0.0040,
+  dragTuck: 0.0023,
   dragBrake: 0.0075,
-  maxSpeed: 36,
-  turnLow: 2.5,
-  turnHigh: 1.05,
-  gripPiste: 9,
+  maxSpeed: 43,
+  turnLow: 2.6,
+  turnHigh: 1.15,
+  gripPiste: 10,
   gripPowder: 5,
   carveEfficiency: 0.93,
   jumpMin: 3.4,
   jumpMax: 6.2,
   flipRate: 6.3,
   spinRate: 8.2,
-  boostAccel: 7.5,
-  boostMaxSpeed: 44,
+  boostAccel: 9.5,
+  boostMaxSpeed: 53,
   grindFriction: 0.05,
+};
+
+// Snowboard fühlt sich anders an: mehr Pop, schnellere Drehungen, weicher in Kurven, minimal langsamer
+export const GEAR = {
+  ski: { turn: 1, grip: 1, jump: 1, spin: 1, flip: 1, carve: 1, vmax: 1, brakeYaw: 0.9 },
+  board: { turn: 1.1, grip: 0.92, jump: 1.12, spin: 1.15, flip: 0.95, carve: 0.97, vmax: 0.97, brakeYaw: 1.35 },
 };
 
 export class Skier {
@@ -89,6 +95,14 @@ export class Skier {
     return out;
   }
 
+  get gravK() {
+    return this.cheat?.gravity || 1;
+  }
+
+  get gear() {
+    return GEAR[this.model.equip] || GEAR.ski;
+  }
+
   get speed() {
     return this.vel.length();
   }
@@ -117,6 +131,8 @@ export class Skier {
       return;
     }
     if (this.invulnerable > 0) this.invulnerable -= dt;
+    if (this.cheat?.fly && this.state === 'ride') return this.stepFly(dt, input);
+    if (this.flying) this.endFly();
     if (this.grind) this.stepGrind(dt, input);
     else if (this.grounded) this.stepGround(dt, input);
     else this.stepAir(dt, input);
@@ -136,7 +152,7 @@ export class Skier {
     const L = this.tmp.l.crossVectors(n, f).normalize(); // links
 
     // Hangabtrieb
-    const a = this.tmp.a.set(0, -G, 0);
+    const a = this.tmp.a.set(0, -G * this.gravK, 0);
     a.addScaledVector(n, -a.dot(n));
     // Reibung
     const mu = THREE.MathUtils.lerp(PHYS.muPowder, PHYS.muPiste, piste);
@@ -150,6 +166,9 @@ export class Skier {
     if (this.pushing) a.addScaledVector(f, 3.4 * input.throttle * (1 - speed / 10));
     // Boost
     if (this.boosting && input.brake === 0) a.addScaledVector(f, PHYS.boostAccel);
+    // Admin-Tempo: zusätzlicher Schub
+    const turbo = (this.cheat?.speed || 1) - 1;
+    if (turbo > 0 && input.brake === 0) a.addScaledVector(f, 5 * turbo * (input.throttle > 0 ? 1.6 : 0.6));
     // Bremsen
     if (input.brake > 0 && speed > 0.2) {
       const decel = (3.6 + 0.12 * speed) * input.brake;
@@ -159,11 +178,12 @@ export class Skier {
 
     // Lenken
     const sp = v.length();
-    const t = clamp(sp / 28, 0, 1);
+    const t = clamp(sp / 32, 0, 1);
     let turn = THREE.MathUtils.lerp(PHYS.turnLow, PHYS.turnHigh, t * t * (3 - 2 * t));
     if (piste < 0.5) turn *= 0.8;
     if (input.brake > 0) turn *= 1.25;
     if (sp < 1.5) turn = 1.6;
+    turn *= this.gear.turn * (this.cheat?.turn || 1);
     this.heading -= input.steer * turn * dt;
 
     // Kanten-Grip: Geschwindigkeit dreht in Ski-Richtung
@@ -172,26 +192,26 @@ export class Skier {
     let vf = v.dot(f);
     const vl = v.dot(L);
     const vn = v.dot(n);
-    let grip = THREE.MathUtils.lerp(PHYS.gripPowder, PHYS.gripPiste, piste);
+    let grip = THREE.MathUtils.lerp(PHYS.gripPowder, PHYS.gripPiste, piste) * this.gear.grip;
     if (input.brake > 0) grip *= 0.45;
     const vl2 = vl * Math.exp(-grip * dt);
     const lost = Math.abs(vl) - Math.abs(vl2);
     // Sauberes Carven erhält fast das ganze Tempo, Querrutschen vernichtet es
     const align = Math.abs(vf) / (Math.hypot(vf, vl) + 0.001);
-    const eff = PHYS.carveEfficiency * Math.pow(align, 4) * (input.brake > 0 ? 0.3 : 1);
+    const eff = PHYS.carveEfficiency * this.gear.carve * Math.pow(align, 4) * (input.brake > 0 ? 0.3 : 1);
     const oldT = Math.hypot(vf, vl);
     v.copy(f).multiplyScalar(vf).addScaledVector(L, vl2);
     const newT = Math.max(0, oldT - lost * (1 - eff));
     if (v.lengthSq() > 1e-6) v.setLength(newT);
     v.addScaledVector(n, vn);
     this.skid = Math.abs(vl) + (input.brake > 0 ? sp * 0.6 * input.brake : 0);
-    const vmax = this.boosting ? PHYS.boostMaxSpeed : PHYS.maxSpeed;
+    const vmax = (this.boosting ? PHYS.boostMaxSpeed : PHYS.maxSpeed) * this.gear.vmax * (this.cheat?.speed || 1);
     if (v.length() > vmax) v.setLength(Math.max(vmax, v.length() - 6 * dt));
 
     // Sprung: Taste halten lädt auf, loslassen springt
     if (input.jumpHeld) this.charge = Math.min(1, this.charge + dt / 0.45);
     if (input.jumpReleased || (input.jumpPressed && input.tapJump)) {
-      const imp = PHYS.jumpMin + (PHYS.jumpMax - PHYS.jumpMin) * this.charge;
+      const imp = (PHYS.jumpMin + (PHYS.jumpMax - PHYS.jumpMin) * this.charge) * this.gear.jump * (this.cheat?.jump || 1);
       v.addScaledVector(n, imp * 0.85).addScaledVector(UP, imp * 0.15);
       this.charge = 0;
       this.takeoff(true);
@@ -230,6 +250,51 @@ export class Skier {
     this.pos.copy(p);
   }
 
+  // ---------- Admin: Fliegen ----------
+  // W/S schneller/langsamer, A/D drehen, Leertaste hoch, Shift runter, Pfeile für Flips und Drehungen
+  stepFly(dt, input) {
+    const w = this.world;
+    if (!this.flying) {
+      this.flying = true;
+      this.grind = null;
+      this.flySpeed = Math.max(8, Math.hypot(this.vel.x, this.vel.z));
+      if (this.grounded) { this.takeoff(false); }
+      this.tricks.inAir = false;
+      this.air.time = 1;
+    }
+    this.grounded = false;
+    this.flySpeed = clamp(this.flySpeed + ((input.throttle > 0 ? 1 : 0) - (input.brake > 0 ? 1.4 : 0)) * 22 * dt, 0, 90);
+    this.heading -= input.steer * 1.9 * dt;
+    const vy = (input.jumpHeld ? 12 : 0) - (input.boost ? 12 : 0);
+    const f = this.tmp.f.set(Math.sin(this.heading), 0, Math.cos(this.heading));
+    this.vel.copy(f).multiplyScalar(this.flySpeed);
+    this.vel.y = damp(this.vel.y, vy, 6, dt);
+    this.pos.addScaledVector(this.vel, dt);
+    const h = w.surface(this.pos.x, this.pos.z);
+    if (this.pos.y < h + 0.3) { this.pos.y = h + 0.3; if (this.vel.y < 0) this.vel.y = 0; }
+    this.pos.y = Math.min(this.pos.y, h + 400);
+    // Figuren in der Luft, rasten ohne Taste wieder ein
+    const air = this.air;
+    air.pitchVel = input.flip ? damp(air.pitchVel, input.flip * PHYS.flipRate, 9, dt) : damp(air.pitchVel, (Math.round(air.pitch / (Math.PI * 2)) * Math.PI * 2 - air.pitch) * 7, 14, dt);
+    air.spinVel = input.spin ? damp(air.spinVel, input.spin * PHYS.spinRate, 10, dt) : damp(air.spinVel, (Math.round(air.spin / (Math.PI * 2)) * Math.PI * 2 - air.spin) * 7, 14, dt);
+    air.pitch += air.pitchVel * dt;
+    air.spin += air.spinVel * dt;
+    air.up.set(0, 1, 0);
+    this.skid = 0;
+  }
+
+  endFly() {
+    // sanft absetzen: auf den Boden stellen, Lage gerade, kurz unverwundbar
+    this.flying = false;
+    const w = this.world;
+    this.pos.y = w.surface(this.pos.x, this.pos.z);
+    this.heading += this.air.spin;
+    this.air.spin = 0; this.air.pitch = 0; this.air.spinVel = 0; this.air.pitchVel = 0;
+    this.grounded = true;
+    this.tricks.inAir = false;
+    this.invulnerable = 1;
+  }
+
   takeoff(jumped) {
     this.grounded = false;
     this.air.pitch = 0;
@@ -250,7 +315,7 @@ export class Skier {
     const v = this.vel;
     const air = this.air;
     air.time += dt;
-    v.y -= G * dt;
+    v.y -= G * this.gravK * dt;
     const sp = v.length();
     v.addScaledVector(v, -PHYS.dragNormal * sp * dt * (input.throttle > 0 ? 0.6 : 1));
     // leichte Luftsteuerung
@@ -263,8 +328,8 @@ export class Skier {
     }
     // Rotation: Pfeile hoch = Frontflip, runter = Backflip, links/rechts = Drehung
     const big = air.time > 0.12;
-    const pt = big ? input.flip * PHYS.flipRate : 0;
-    const st = big ? input.spin * PHYS.spinRate : 0;
+    const pt = big ? input.flip * PHYS.flipRate * this.gear.flip : 0;
+    const st = big ? input.spin * PHYS.spinRate * this.gear.spin : 0;
     // Mit Taste: auf Drehtempo beschleunigen. Ohne Taste: zur nächsten sauberen Lage einrasten.
     if (input.flip && big) air.pitchVel = damp(air.pitchVel, pt, 9, dt);
     else {
@@ -316,6 +381,7 @@ export class Skier {
     else if (tilt < 38 * DEG && eff < 32 * DEG && impact < 15.5) quality = 'clean';
     else if (tilt < 62 * DEG && eff < 58 * DEG && impact < 21) quality = 'sketchy';
     else quality = 'crash';
+    if (quality === 'crash' && this.cheat?.god) quality = 'sketchy';
     this.grounded = true;
     v.addScaledVector(n, -v.dot(n));
     if (quality === 'crash') {
@@ -417,6 +483,7 @@ export class Skier {
     for (const c of list) {
       if (c.type === 'rail' && (this.grind || this.pos.y - ground > c.h - 0.15)) continue;
       const dx = this.pos.x - c.x, dz = this.pos.z - c.z;
+      if (c.dome) { if (this.hitDome(c, dx, dz, ground)) return; continue; }
       const r = c.r + 0.32;
       const d2 = dx * dx + dz * dz;
       if (d2 > r * r) continue;
@@ -436,7 +503,48 @@ export class Skier {
     }
   }
 
+  // Felsen sind flache Kuppen: Höhe hängt vom Abstand zur Mitte ab. Nur wer wirklich dagegen fährt, stürzt.
+  // Profil passt zur sichtbaren Form (Ellipsoid, Halbachsen ~s waagrecht und 0.7 s senkrecht, im Schnee versenkt).
+  hitDome(c, dx, dz, ground) {
+    const { s, sink } = c.dome;
+    const BODY = 0.2; // halbe Breite von Füßen/Ski
+    const d = Math.hypot(dx, dz) || 0.01;
+    const inner = Math.max(0, d - BODY) / (s * 0.92);
+    if (inner >= 1) return false;
+    const top = -sink + 0.7 * s * Math.sqrt(1 - inner * inner);
+    if (top < 0.22) return false; // flache Ränder überfährt man einfach
+    const feet = this.pos.y - ground;
+    if (feet > top - 0.06) return false; // drüber gesprungen
+    const nx = dx / d, nz = dz / d;
+    const into = -(this.vel.x * nx + this.vel.z * nz);
+    const hsp = Math.hypot(this.vel.x, this.vel.z) + 0.001;
+    // frontal und gegen den hohen Teil: Sturz. Streifen am Rand: abgelenkt.
+    if (into > 6 && into > hsp * 0.45 && 0.7 * s - sink > 0.4) {
+      this.hitObstacle(c, into);
+      return true;
+    }
+    const edgeK = (0.22 + sink) / (0.7 * s);
+    const dEdge = s * 0.92 * Math.sqrt(Math.max(0, 1 - edgeK * edgeK)) + BODY;
+    this.pos.x = c.x + nx * dEdge;
+    this.pos.z = c.z + nz * dEdge;
+    if (into > 0) { this.vel.x += nx * into * 1.1; this.vel.z += nz * into * 1.1; }
+    this.hooks.onHit?.(c, Math.min(into, 3));
+    return false;
+  }
+
   hitObstacle(c, speed) {
+    if (this.cheat?.god) {
+      // unverwundbar: abprallen statt stürzen
+      if (c.x === undefined) return;
+      const dx = this.pos.x - (c.x ?? this.pos.x), dz = this.pos.z - (c.z ?? this.pos.z);
+      const d = Math.hypot(dx, dz) || 1;
+      this.vel.x = (dx / d) * speed * 0.6;
+      this.vel.z = (dz / d) * speed * 0.6;
+      this.pos.x += (dx / d) * 0.3;
+      this.pos.z += (dz / d) * 0.3;
+      this.hooks.onHit?.(c, speed);
+      return;
+    }
     const names = { tree: 'Baum erwischt', rock: 'Gegen einen Felsen', post: 'Gegen einen Mast', ramp: 'Gegen die Schanze', rail: 'Gegen das Rail', groomer: 'Pistenraupe gerammt', animal: 'Mit einem Reh zusammengestoßen' };
     this.hooks.onHit?.(c, speed);
     if (this.grounded === false) this.tricks.land('crash', this.time);
@@ -448,8 +556,9 @@ export class Skier {
     if (!this.world.inBounds(this.pos.x, this.pos.z, 25)) this.doCrash('Außerhalb der Strecke');
   }
 
-  doCrash(reason, hard = false) {
+  doCrash(reason, hard = false, force = false) {
     if (this.state === 'crash') return;
+    if (this.cheat?.god && !force && reason !== 'Außerhalb der Strecke') return;
     this.grind = null;
     this.boosting = false;
     this.state = 'crash';
@@ -500,7 +609,7 @@ export class Skier {
     const scene = this.model.root.parent;
     if (!scene) return;
     this.model.root.updateMatrixWorld(true);
-    const parts = [...this.model.skis, ...this.model.arms.map((a) => a.pole)];
+    const parts = [...this.model.skis, ...this.model.poles];
     for (const p of parts) {
       const clone = p.clone(true);
       p.getWorldPosition(clone.position);
@@ -566,6 +675,16 @@ export class Skier {
     vis.push = damp(vis.push, this.pushing && this.grounded ? 1 : 0, 6, dt);
     vis.spinArms = damp(vis.spinArms, air && Math.abs(this.air.spinVel) > 1 ? 1 : 0, 6, dt);
     vis.flipTuck = damp(vis.flipTuck, air && Math.abs(this.air.pitchVel) > 1.5 ? 1 : 0, 7, dt);
+    // Beschleunigung im Fahrer-Raum (für die Oberkörper-Feder)
+    const lv = this.lastVisVel || (this.lastVisVel = this.vel.clone());
+    const acc = this.tmp.v.copy(this.vel).sub(lv).divideScalar(Math.max(dt, 1e-3));
+    lv.copy(this.vel);
+    const fh = new THREE.Vector3(Math.sin(this.heading), 0, Math.cos(this.heading));
+    const lh = new THREE.Vector3(fh.z, 0, -fh.x);
+    const ok = this.grounded && this.state !== 'crash' && acc.lengthSq() < 2500;
+    vis.accF = damp(vis.accF || 0, ok ? acc.dot(fh) : 0, 10, dt);
+    vis.accL = damp(vis.accL || 0, ok ? acc.dot(lh) : 0, 10, dt);
+    vis.grab = damp(vis.grab || 0, air && this.air.time > 0.25 && (Math.abs(this.air.spinVel) > 1 || Math.abs(this.air.pitchVel) > 1.5 || input.jumpHeld) ? 1 : 0, 8, dt);
     const rollT = this.grounded ? clamp(input.steer * Math.min(sp, 25) * 0.03, -0.6, 0.6) : 0;
     vis.roll = damp(vis.roll, rollT, 8, dt);
     vis.yawOff = damp(vis.yawOff, 0, 7, dt);
@@ -583,6 +702,12 @@ export class Skier {
       flipTuck: vis.flipTuck,
       push: vis.push,
       t: this.time,
+      dt,
+      accF: vis.accF,
+      accL: vis.accL,
+      speed: sp,
+      grounded: this.grounded && this.state !== 'crash',
+      grab: vis.grab,
     });
 
     if (this.state === 'crash') {
@@ -596,7 +721,7 @@ export class Skier {
     if (this.grounded) this.smoothNormal.lerp(this.normal, Math.min(1, dt * 12)).normalize();
     else this.smoothNormal.lerp(this.air.up, Math.min(1, dt * 6)).normalize();
     const up = this.smoothNormal;
-    let yaw = this.heading + (air ? this.air.spin : 0) + vis.yawOff + vis.brake * 0.9 * (input.steer >= 0 ? 1 : -1);
+    let yaw = this.heading + (air ? this.air.spin : 0) + vis.yawOff + vis.brake * this.gear.brakeYaw * (input.steer >= 0 ? 1 : -1);
     const fwd = new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw));
     fwd.addScaledVector(up, -fwd.dot(up)).normalize();
     const left = new THREE.Vector3().crossVectors(up, fwd).normalize();
@@ -615,9 +740,9 @@ export class Skier {
   // Positionen der Skienden für Schneespray
   skiTails(out) {
     out.length = 0;
-    for (const s of this.model.skis) {
-      const v = new THREE.Vector3(0, 0.02, -0.55);
-      s.localToWorld(v);
+    for (const sp of this.model.sprayPoints) {
+      const v = sp.local.clone();
+      sp.obj.localToWorld(v);
       out.push(v);
     }
     return out;

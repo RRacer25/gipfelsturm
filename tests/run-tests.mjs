@@ -214,6 +214,26 @@ for (const [route, label] of [[[], 'Hauptpiste'], [['wald'], 'Waldtrail'], [['um
   });
 }
 
+await test('komplette Abfahrt mit Snowboard ohne Sturz', () => {
+  const ski = sk.model;
+  sk.model = new SkierModel({ equip: 'board' });
+  try {
+    assert.equal(sk.model.equip, 'board');
+    assert.equal(sk.model.poles.length, 0);
+    runTimes.Snowboard = fullRun([]).time;
+  } finally { sk.model = ski; }
+});
+await test('Skin- und Ausrüstungswechsel baut das Gerät neu', () => {
+  const m = new SkierModel();
+  assert.equal(m.skis.length, 2);
+  m.setLook({ equip: 'board', boardSkin: 'galaxy' });
+  assert.equal(m.skis.length, 1);
+  assert.equal(m.sprayPoints.length, 2);
+  m.setLook({ equip: 'ski' });
+  assert.equal(m.skis.length, 2);
+  assert.equal(m.poles.length, 2);
+});
+
 console.log('\nTricks und Landungen');
 const rampTrick = (i, flip, spin, stopFlip = 2 * Math.PI - 1.2, stopSpin = 2 * Math.PI - 1.0) => {
   const r = w.ramps[i];
@@ -258,7 +278,42 @@ await test('Baum im Weg führt zum Sturz', () => {
   simulate(2, () => ({}));
   assert.equal(sk.state, 'crash');
   w.colliders.map.clear();
-  for (const x of w.colliders.list.filter((x) => x !== c)) w.colliders.add(x);
+  const rest = w.colliders.list.filter((x) => x !== c);
+  w.colliders.list.length = 0;
+  for (const x of rest) w.colliders.add(x);
+});
+function withRock(lateral, scale, fn) {
+  const main = w.pathById.main;
+  const a = main.at(400, {});
+  const x = a.x + a.tx * 10 + a.tz * lateral, z = a.z + a.tz * 10 - a.tx * lateral;
+  const c = w.colliders.add({ x, z, r: scale * 0.85, h: scale * 0.45, type: 'rock', big: true, scale, dome: { s: scale, sink: scale * 0.3 } });
+  try { fn(); } finally {
+    w.colliders.map.clear();
+    const rest = w.colliders.list.filter((x) => x !== c);
+    w.colliders.list.length = 0;
+    for (const x of rest) w.colliders.add(x);
+  }
+}
+await test('Felsen frontal führt zum Sturz', () => {
+  withRock(0, 1.4, () => {
+    place('main', 400, 0, 16);
+    simulate(1.5, () => ({}));
+    assert.equal(sk.state, 'crash');
+  });
+});
+await test('Knapp am Felsen vorbei ist kein Sturz', () => {
+  withRock(1.25, 1.4, () => {
+    place('main', 400, 0, 16);
+    simulate(1.5, () => ({}));
+    assert.equal(sk.state, 'ride', JSON.stringify(events));
+  });
+});
+await test('Über einen Felsen springen ist kein Sturz', () => {
+  withRock(0, 1.4, () => {
+    place('main', 400, 0, 16);
+    simulate(1.5, (t) => ({ jumpHeld: t < 0.15, jumpReleased: t >= 0.15 && t < 0.17 }));
+    assert.notEqual(sk.state, 'crash', JSON.stringify(events));
+  });
 });
 await test('Abgrund neben der Kurve endet mit Sturz', () => {
   const s = w.findS(w.pathById.main, [262, 1060]);
