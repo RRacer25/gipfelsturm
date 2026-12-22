@@ -5,9 +5,10 @@ import { World } from './world/world.js';
 import { EndlessWorld, EndlessView } from './world/endless.js';
 import { TerrainRenderer } from './world/terrain.js';
 import { Scenery } from './world/scenery.js';
-import { SkierModel, DEFAULT_LOOK } from './player/skier-model.js';
+import { SkierModel, upgradeLook } from './player/skier-model.js';
 import { Skier } from './player/skier.js';
 import { makeGearEnv } from './player/skins.js';
+import { GearShowcase } from './player/gear.js';
 import { ChaseCamera, MenuCamera, ShowcaseCamera } from './game/camera.js';
 import { SnowSpray, Snowfall } from './game/particles.js';
 import { AudioEngine } from './core/audio.js';
@@ -30,7 +31,7 @@ class Game {
   constructor() {
     this.tracks = TRACKS;
     this.settings = { ...defaultSettings(), ...store.get('settings', {}) };
-    this.look = { ...DEFAULT_LOOK, ...store.get('look', {}) };
+    this.look = upgradeLook(store.get('look', {}));
     this.playerName = account.current?.nick || store.get('name', '');
     this.board = new LocalLeaderboard();
     this.trackDef = trackById(store.get('track', TRACKS[0].id));
@@ -171,6 +172,7 @@ class Game {
     this.model.root.traverse((o) => { if (o.isMesh) o.castShadow = q.shadows; });
     this.model.root.scale.setScalar(this.cheats.size);
     scene.add(this.model.root);
+    this.gearShow = new GearShowcase(scene);
     this.skier = new Skier(this.world, this.model, this.skierHooks());
     this.skier.cheat = this.cheats;
     this.pickups = new Pickups(this.world, scene);
@@ -233,6 +235,7 @@ class Game {
       this.audio.setMusic(this.settings.menuMusic);
       this.audio.silenceRide();
     }
+    this.gearShow?.setVisible(id === 'inventory');
     if (id === 'rider' || id === 'inventory') {
       this.mode = 'rider';
       this.placeAtStart();
@@ -543,7 +546,8 @@ class Game {
       sk.animate(dt, NO_INPUT);
     } else if (this.mode === 'rider') {
       sk.animate(dt, NO_INPUT);
-      this.showcase.update(dt, sk.pos);
+      if (this.ui.current === 'inventory') this.gearShow.update(dt, this.camera, this.model.root, this.look, SkierModel.envMap);
+      else this.showcase.update(dt, sk.pos);
     } else if (this.mode === 'countdown') {
       this.race.countdown -= dt;
       const n = Math.ceil(this.race.countdown - 0.2);
