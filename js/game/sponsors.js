@@ -92,6 +92,22 @@ export const SPONSORS = [
 export const sponsorById = (id) => SPONSORS.find((s) => s.id === id) || null;
 export const baseSkinId = (id) => `sp_${id}`;
 export const proSkinId = (id) => `sp_${id}_pro`;
+export const GOLD = '#d4af37'; // Zierfarbe der Pro-Ausstattung
+
+// Sponsor-Kleidung: Team-Outfit beim Unterschreiben, Pro-Outfit für den erfüllten Vertrag (Besitz: owned['outfit:<id>'])
+export const outfitId = (id, pro = false) => (pro ? `sp_${id}_pro` : `sp_${id}`);
+export const SPONSOR_OUTFITS = SPONSORS.flatMap((sp) => [
+  { id: outfitId(sp.id), sponsor: sp.id, pro: false, name: `${sp.name} Team-Outfit`, short: `${sp.name} Team` },
+  { id: outfitId(sp.id, true), sponsor: sp.id, pro: true, name: `${sp.name} Pro-Outfit`, short: `${sp.name} Pro` },
+]);
+export const outfitById = (id) => SPONSOR_OUTFITS.find((o) => o.id === id) || null;
+
+// Meldungen, wenn man etwas vom Sponsor bekommt
+export const giftText = (sp, pro, what) => (what === 'outfit'
+  ? `Du hast das ${sp.name} ${pro ? 'Pro' : 'Team'}-Outfit bekommen!`
+  : `Du hast die ${sp.name} ${pro ? 'Pro' : 'Team'}-Ski und das ${pro ? 'Pro' : 'Team'}-Snowboard bekommen!`);
+// Belohnungen in Worten (Sponsoren-Bildschirm zeigt keine Vorschau von Dingen, die man noch nicht hat)
+export const REWARD_TEXT = { sign: 'Team-Outfit, Ski & Snowboard mit Logo', done: 'Pro-Outfit + Pro-Modell' };
 
 // Skin-Einträge für skins.js: je Sponsor ein Grundmodell (beim Unterschreiben) und ein Pro-Modell (Vertrag erfüllt)
 export const SPONSOR_SKINS = SPONSORS.flatMap((sp) => [
@@ -181,9 +197,28 @@ export class Sponsors {
     s.prog = {};
     s.signed[id] = true;
     this.save(s);
-    this.progress.grantSkin(baseSkinId(id));
-    if (s.done[id]) this.progress.grantSkin(proSkinId(id));
-    return { ok: true, lost: lost?.name || null, msg: `Vertrag mit ${sp.full || sp.name} unterschrieben! Das ${sp.name}-Modell liegt in deinem Inventar.` };
+    const gifts = this.grantRewards(sp, false);
+    if (s.done[id]) gifts.push(...this.grantRewards(sp, true));
+    return { ok: true, lost: lost?.name || null, gifts, msg: `Vertrag mit ${sp.full || sp.name} unterschrieben!${gifts.length ? ' Deine Team-Ausrüstung liegt im Inventar.' : ''}` };
+  }
+
+  // Outfit und Ski/Board eines Sponsors schenken; gibt die Meldungen für alles neu Bekommene zurück
+  grantRewards(sp, pro) {
+    const gifts = [];
+    if (this.progress.grantOutfit(outfitId(sp.id, pro))) gifts.push(giftText(sp, pro, 'outfit'));
+    if (this.progress.grantSkin(pro ? proSkinId(sp.id) : baseSkinId(sp.id))) gifts.push(giftText(sp, pro, 'gear'));
+    return gifts;
+  }
+
+  // Spielstände von vor der Sponsor-Kleidung: wer schon unterschrieben bzw. erfüllt hat, bekommt die Sachen nachträglich
+  syncRewards() {
+    const s = this.state;
+    const gifts = [];
+    for (const sp of SPONSORS) {
+      if (s.signed[sp.id] || s.active === sp.id || s.done[sp.id]) gifts.push(...this.grantRewards(sp, false));
+      if (s.done[sp.id]) gifts.push(...this.grantRewards(sp, true));
+    }
+    return gifts;
   }
 
   leave() {
@@ -217,7 +252,7 @@ export class Sponsors {
     if (r.counts) s.runs++;
     const after = this.goals(sp, s);
     const newGoals = after.filter((g, i) => g.done && !before[i].done).map((g) => g.label);
-    let completed = false, reward = 0, skin = null;
+    let completed = false, reward = 0, skin = null, gifts = [];
     if (!wasDone && after.every((g) => g.done)) {
       completed = true;
       reward = sp.reward;
@@ -228,8 +263,8 @@ export class Sponsors {
     if (total) s.earned[sp.id] = (s.earned[sp.id] || 0) + total;
     this.save(s);
     if (total) this.progress.addCoins(total);
-    if (skin) this.progress.grantSkin(skin);
-    return { id: sp.id, name: sp.name, bonus, reward, skin, completed, newGoals, goals: after, counted: r.counts, mode: r.mode };
+    if (skin) gifts = this.grantRewards(sp, true);
+    return { id: sp.id, name: sp.name, bonus, reward, skin, completed, gifts, newGoals, goals: after, counted: r.counts, mode: r.mode };
   }
 
   // Ergebnis in die Münz-Aufstellung der Zielanzeige eintragen
@@ -385,7 +420,7 @@ function wordAlong(g, w, h, text, y, maxLen, fill, stroke, size = w * 0.62) {
   g.restore();
 }
 
-function pattern(g, w, h, sp, col, alpha = 0.35) {
+export function pattern(g, w, h, sp, col, alpha = 0.35) {
   g.save();
   g.globalAlpha = alpha;
   g.fillStyle = col; g.strokeStyle = col;

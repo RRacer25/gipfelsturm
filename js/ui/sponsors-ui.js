@@ -1,6 +1,5 @@
 // Sponsoren-Bildschirm, Sponsor-Abzeichen im HUD und Sponsor-Block in der Zielanzeige.
-import { SPONSORS, TYPE_LABEL, Sponsors, sponsorById, logoUrl, baseSkinId, proSkinId } from '../game/sponsors.js';
-import { skinPreview } from '../player/skins.js';
+import { SPONSORS, TYPE_LABEL, Sponsors, sponsorById, logoUrl, outfitId, REWARD_TEXT } from '../game/sponsors.js';
 
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -16,13 +15,12 @@ function goalsHtml(goals, showProgress) {
   }).join('');
 }
 
-function gearHtml(sp, game, owns) {
-  const col = game.look?.skis || '#1a7cf0';
-  const one = (id, kind, label, have) => `<figure class="${have ? '' : 'locked'}" title="${esc(label)}"><div class="art ${kind}"><i style="background-image:url(${skinPreview(id, kind, col)})"></i></div><figcaption>${esc(label)}</figcaption></figure>`;
-  return one(baseSkinId(sp.id), 'ski', 'Ski', owns(baseSkinId(sp.id)))
-    + one(baseSkinId(sp.id), 'board', 'Board', owns(baseSkinId(sp.id)))
-    + one(proSkinId(sp.id), 'ski', 'Pro', owns(proSkinId(sp.id)))
-    + one(proSkinId(sp.id), 'board', 'Pro', owns(proSkinId(sp.id)));
+// Belohnungen nur in Worten (keine Vorschau von Sachen, die man noch nicht hat); Erhaltenes mit Haken
+function rewardsHtml(sp, pr) {
+  const team = pr.outfitOwned(outfitId(sp.id)), pro = pr.outfitOwned(outfitId(sp.id, true));
+  return `<div class="sp-rewards"><span>${coin(sp.perRun)} pro Fahrt</span></div>
+    <div class="sp-gifts"><span class="${team ? 'have' : ''}">${team ? '✓' : '✍'} Unterschrift: ${esc(REWARD_TEXT.sign)}</span>
+    <span class="${pro ? 'have' : ''}">${pro ? '✓' : '🏆'} Vertrag erfüllt: Prämie ${coin(sp.reward)}, ${esc(REWARD_TEXT.done)}</span></div>`;
 }
 
 export function renderSponsors(ui) {
@@ -34,7 +32,7 @@ export function renderSponsors(ui) {
   $('#spWallet').innerHTML = `${coin(pr.coins)} · <span class="stars-inline">★</span> ${pr.totalStars()}`;
   $('#spActive').innerHTML = act
     ? `<img src="${logoUrl(act, 240, 80)}" alt=""><div><b>Du fährst für ${esc(act.full || act.name)}</b><small>${st.done[act.id] ? 'Vertrag erfüllt' : `${spx.goals(act).filter((x) => x.done).length}/${act.goals.length} Ziele`} · ${coin(act.perRun)} pro Fahrt · bisher verdient ${coin(st.earned[act.id] || 0)}</small></div>`
-    : '<div><b>Noch kein Sponsor</b><small>Unterschreib einen Vertrag: Du bekommst Ski und Board mit Firmen-Logo, Handgeld pro Fahrt und eine Prämie für erfüllte Ziele.</small></div>';
+    : '<div><b>Noch kein Sponsor</b><small>Unterschreib einen Vertrag: Du bekommst das Team-Outfit, Ski und Snowboard mit Firmen-Logo, Handgeld pro Fahrt und für erfüllte Ziele eine Prämie samt Pro-Outfit.</small></div>';
   $('#spList').innerHTML = SPONSORS.map((sp) => {
     const rq = spx.requirement(sp);
     const isAct = st.active === sp.id;
@@ -53,8 +51,7 @@ export function renderSponsors(ui) {
         <div class="sp-meta"><span>${esc(TYPE_LABEL[sp.type])}</span>${tierHtml(sp.tier)}</div>
         <p class="sp-pitch">${esc(sp.pitch)}</p>
         <div class="sp-goals">${goalsHtml(spx.goals(sp), isAct || done)}</div>
-        <div class="sp-rewards"><span>${coin(sp.perRun)} pro Fahrt</span><span>Prämie ${coin(sp.reward)} + Pro-Modell</span></div>
-        <div class="sp-gear">${gearHtml(sp, g, (id) => pr.skinOwned(id))}</div>
+        ${rewardsHtml(sp, pr)}
         <p class="sp-req ${rq.ok ? 'ok' : ''}">${rq.ok ? (sp.req ? '✓ ' : '') + esc(Sponsors.reqText(sp)) : `🔒 ${esc(rq.missing.join(' · '))}`}</p>
         ${confirmNote}
         <div class="sp-actions">${btn}</div>
@@ -72,7 +69,7 @@ export function renderSponsors(ui) {
         ui.spConfirm = null;
         spx.leave();
         g.refreshSponsor();
-        spMsg('Vertrag gekündigt. Deine Sponsor-Ski und -Boards behältst du.');
+        spMsg('Vertrag gekündigt. Deine Sponsor-Outfits, Ski und Boards behältst du.');
         renderSponsors(ui);
         return;
       }
@@ -88,7 +85,7 @@ export function renderSponsors(ui) {
       }
       ui.spConfirm = null;
       const r = spx.sign(id);
-      if (r.ok) { g.audio.coin?.(true); g.refreshSponsor(); }
+      if (r.ok) { g.audio.coin?.(true); g.refreshSponsor(); ui.gifts(r.gifts); }
       spMsg(r.msg, !r.ok);
       renderSponsors(ui);
     });
@@ -123,7 +120,7 @@ export function sponsorFinishHtml(res) {
   if (!res) return '';
   const sp = sponsorById(res.id);
   if (!sp) return '';
-  const head = res.completed ? `Vertrag erfüllt! +${coin(res.reward)} und das ${esc(sp.name)} Pro-Modell`
+  const head = res.completed ? `Vertrag erfüllt! +${coin(res.reward)}, ${esc(sp.name)} Pro-Outfit und Pro-Modell`
     : res.newGoals.length ? `Sponsor-Ziel geschafft: ${esc(res.newGoals.join(' · '))}`
       : res.bonus ? `Handgeld von ${esc(sp.name)}: +${coin(res.bonus)}` : (res.mode === 'endless' ? `Zu kurz für Handgeld (mind. 15 s und 150 m)` : `Zu kurz für Handgeld (mind. 15 s)`);
   const goals = res.goals.map((g) => `<span class="${g.done ? 'done' : ''}">${g.done ? '✓' : '○'} ${esc(g.label)}${g.done ? '' : ` <em>${fmtGoal(g)}</em>`}</span>`).join('');

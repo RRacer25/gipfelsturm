@@ -13,7 +13,8 @@ import { Pickups } from '../js/game/pickups.js';
 import { LiveTrack } from '../js/game/live.js';
 import { Avalanche } from '../js/game/avalanche.js';
 import { checkChallenge, Progress } from '../js/game/progress.js';
-import { SkierModel } from '../js/player/skier-model.js';
+import { SkierModel, DEFAULT_LOOK, upgradeLook } from '../js/player/skier-model.js';
+import * as OUT from '../js/player/sponsor-outfit.js';
 import { Skier } from '../js/player/skier.js';
 import { trickName, trickPoints, countFlips, spinDegrees, TrickTracker } from '../js/player/tricks.js';
 
@@ -932,6 +933,89 @@ await test('Untergründe: Piste, Eis, unebener Schnee und Tiefschnee kommen vor'
     SP.Sponsors.addToEval(ev, { name: 'Knusperzacken', bonus: 3, reward: 120 });
     assert.equal(ev.earned, 133);
     assert.equal(ev.breakdown.length, 3);
+  });
+  await test('Sponsor-Outfits: Unterschreiben gibt Team-Outfit, Erfüllen das Pro-Outfit (mit Meldungen)', () => {
+    const { p, s } = fresh();
+    assert.equal(SP.SPONSOR_OUTFITS.length, SP.SPONSORS.length * 2, 'je Sponsor Team und Pro');
+    assert.equal(p.outfitOwned('sp_knusper'), false);
+    const r = s.sign('knusper');
+    assert.ok(p.outfitOwned('sp_knusper'), 'Team-Outfit nach Unterschrift');
+    assert.equal(p.outfitOwned('sp_knusper_pro'), false);
+    assert.deepEqual(r.gifts, ['Du hast das Knusperzacken Team-Outfit bekommen!', 'Du hast die Knusperzacken Team-Ski und das Team-Snowboard bekommen!']);
+    assert.ok(st.snapshot().owned['outfit:sp_knusper'], 'liegt in owned (wird in der Cloud zusammengeführt)');
+    s.recordRun(run({ coins: 60 }));
+    for (let i = 0; i < 3; i++) assert.deepEqual(s.recordRun(run()).gifts, []);
+    const res = s.recordRun(run());
+    assert.equal(res.completed, true);
+    assert.deepEqual(res.gifts, ['Du hast das Knusperzacken Pro-Outfit bekommen!', 'Du hast die Knusperzacken Pro-Ski und das Pro-Snowboard bekommen!']);
+    assert.ok(p.outfitOwned('sp_knusper_pro'));
+    // Kündigen und erneut unterschreiben: alles bleibt, keine doppelten Meldungen
+    s.leave();
+    assert.ok(p.outfitOwned('sp_knusper') && p.outfitOwned('sp_knusper_pro'), 'Outfits gehören einem für immer');
+    assert.deepEqual(s.sign('knusper').gifts, []);
+    assert.equal(p.grantOutfit('gibtsnicht'), false, 'unbekannte Outfits werden nicht gespeichert');
+    // Zusammenführen zweier Spielstände verliert kein Outfit
+    return import('../js/core/account.js').then(({ mergeSaves }) => {
+      const m = mergeSaves({ owned: { 'outfit:sp_knusper': true } }, { owned: { 'outfit:sp_glitzerkar_pro': true } });
+      assert.ok(m.owned['outfit:sp_knusper'] && m.owned['outfit:sp_glitzerkar_pro']);
+    });
+  });
+
+  await test('Sponsor-Outfits: Admin-Fahrten (Cheats) schenken nichts', () => {
+    const { p, s } = fresh();
+    s.sign('knusper');
+    for (let i = 0; i < 8; i++) assert.equal(s.recordRun(run({ cheated: true, coins: 100 })), null);
+    assert.equal(p.outfitOwned('sp_knusper_pro'), false);
+    assert.equal(p.skinOwned('sp_knusper_pro'), false);
+    assert.equal(s.state.done.knusper, undefined);
+  });
+
+  await test('Inventar: Sponsor-Sachen erscheinen erst, wenn man sie besitzt', () => {
+    const { p, s } = fresh();
+    const ids = () => p.inventorySkins().map((sk) => sk.id);
+    assert.ok(!ids().some((id) => skinById(id).sponsor), 'keine gesperrten Sponsor-Skins');
+    assert.ok(ids().includes('fade') && ids().includes('gold'), 'normale Kauf- und Sterne-Skins bleiben sichtbar');
+    assert.deepEqual(p.ownedOutfits(), []);
+    s.sign('knusper');
+    assert.ok(ids().includes('sp_knusper'));
+    assert.ok(!ids().includes('sp_knusper_pro'), 'Pro-Modell erst nach erfülltem Vertrag');
+    assert.deepEqual(p.ownedOutfits().map((o) => o.id), ['sp_knusper']);
+  });
+
+  await test('Sponsor-Outfits: alter Spielstand (schon unterschrieben/erfüllt) bekommt die Outfits beim Laden', () => {
+    // Stand vor dem Update: Vertrag Glitzerkar erfüllt, Knusperzacken unterschrieben, nur die Skins im Besitz
+    const { p, s } = fresh({
+      owned: { 'skin:sp_knusper': true, 'skin:sp_glitzerkar': true, 'skin:sp_glitzerkar_pro': true, 'jacket:#e8352b': true },
+      sponsor: { active: 'knusper', since: 1, prog: { 0: 2 }, signed: { glitzerkar: true, knusper: true }, done: { glitzerkar: true }, earned: {}, runs: 9 },
+      look: { jacket: '#e8352b', skiSkin: 'sp_knusper' },
+    });
+    const gifts = s.syncRewards();
+    assert.ok(p.outfitOwned('sp_knusper') && p.outfitOwned('sp_glitzerkar') && p.outfitOwned('sp_glitzerkar_pro'));
+    assert.equal(p.outfitOwned('sp_knusper_pro'), false);
+    assert.deepEqual(gifts, ['Du hast das Knusperzacken Team-Outfit bekommen!', 'Du hast das Glitzerkar Team-Outfit bekommen!', 'Du hast das Glitzerkar Pro-Outfit bekommen!']);
+    assert.deepEqual(s.syncRewards(), [], 'nur einmal');
+    assert.equal(s.state.prog[0], 2, 'Vertragsfortschritt bleibt');
+    assert.ok(p.owned['jacket:#e8352b'], 'alte Käufe bleiben');
+    // alter Look ohne outfit-Feld lädt mit eigener Kleidung
+    assert.equal(upgradeLook(st.get('look')).outfit, 'none');
+    assert.equal(upgradeLook(st.get('look')).skiSkin, 'sp_knusper');
+  });
+
+  await test('Sponsor-Outfits: Modell trägt Outfit ohne Gesicht/Haare zu ändern (Ski und Board)', () => {
+    const { applyOutfit, outfitInfo } = OUT;
+    const base = { ...DEFAULT_LOOK, hair: 'braids', skin: 'brown', face: 'square', jacket: '#123456' };
+    const l = applyOutfit({ ...base, outfit: 'sp_pulverhai_pro' });
+    assert.equal(outfitInfo('sp_pulverhai_pro').pro, true);
+    assert.equal(l.pattern, 'sponsor');
+    assert.notEqual(l.jacket, '#123456');
+    for (const k of ['hair', 'skin', 'face', 'hairColor', 'eyes', 'beard', 'head', 'jacketStyle', 'lens']) assert.equal(l[k], base[k], k);
+    assert.equal(applyOutfit({ ...base, outfit: 'none' }).jacket, '#123456');
+    for (const equip of ['ski', 'board']) {
+      const m = new SkierModel({ ...base, equip, outfit: 'sp_knusper' });
+      m.setLook({ outfit: 'sp_knusper_pro', head: 'helmet' });
+      m.setLook({ outfit: 'none' });
+      assert.ok(m.hair && m.face, 'Gesicht und Haare bleiben');
+    }
   });
   st.replaceProfile(keep);
 }

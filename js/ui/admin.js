@@ -3,6 +3,7 @@
 
 import { LOOK_OPTIONS } from './ui.js';
 import { SKINS } from '../player/skins.js';
+import { SPONSOR_OUTFITS } from '../game/sponsors.js';
 import { store } from '../core/storage.js';
 
 const $ = (s) => document.querySelector(s);
@@ -169,8 +170,9 @@ function extra(game, what) {
     const owned = { ...pr.owned };
     for (const [k, o] of Object.entries(LOOK_OPTIONS)) for (const col of o.colors) owned[`${k}:${col}`] = true;
     for (const sk of SKINS) owned[`skin:${sk.id}`] = true;
+    for (const o of SPONSOR_OUTFITS) owned[`outfit:${o.id}`] = true;
     store.set('owned', owned);
-    msg('Alle Farben und Skins freigeschaltet.');
+    msg('Alle Farben, Skins und Outfits freigeschaltet.');
   } else if (what === 'reset') {
     Object.assign(game.cheats, { fly: false, god: false, speed: 1, gravity: 1, jump: 1, turn: 1, slowmo: false, infBoost: false, size: 1, freezeAva: false });
     apply(game);
