@@ -147,3 +147,7 @@ Die Tests bauen die Welt ohne Browser und prüfen unter anderem: alle Pisten fü
 ## Grafikstufen
 
 Niedrig, Mittel, Hoch, Ultra steuern Pixeldichte, Schatten, Sichtweite, Detailstufen des Geländes, Baumdichte und Schneefall. Touch-Geräte starten auf „Mittel“. Während der Fahrt senkt das Spiel bei zu niedriger Bildrate die Auflösung automatisch.
+
+## Test-Update „World, Speed & Gameplay Overhaul“ (in Arbeit, Testseite /test/)
+Erledigt: Tempo +20–25 % (kein künstlicher Boost, Shift-Boost nur noch per Einstellung), Lenkhilfe 0–100 % (Standard 35 %), tolerantere Landungen, glattere Pistenoberfläche (keine Treppen), Rails als Stange (seitlich abgelenkt statt Sturz), Bodenhaftung (Ski/Brett folgen dem Gelände, Körper legt sich über die Füße in die Kurve).
+Offen: Strecken-/Landschafts-Umbau, Kamera (dynamischer Abstand, Tempo-FOV), neue Figuren/Ausrüstung/Skins mit 3D-Vorschau, Grab-/Sturz-Animationen, seitliches Aufspringen auf Rails, Lawinentempo, Wind-/Rutsch-Sounds, Touch-Anpassung, iPad-Leistung.
