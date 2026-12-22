@@ -114,6 +114,38 @@ export class AudioEngine {
     windLfo.connect(lfoGain).connect(this.windFilter.frequency);
     windLfo.start();
     wind.connect(this.windFilter).connect(this.windGain).connect(this.sfx);
+    // Carven: helles Zischen der Kante auf hartem Schnee
+    const carve = this.loopSource(this.noise);
+    this.carveFilter = c.createBiquadFilter();
+    this.carveFilter.type = 'bandpass';
+    this.carveFilter.frequency.value = 1600;
+    this.carveFilter.Q.value = 2.2;
+    this.carveGain = c.createGain();
+    this.carveGain.gain.value = 0;
+    carve.connect(this.carveFilter).connect(this.carveGain).connect(this.sfx);
+    // Tiefschnee: weiches, dumpfes Rauschen
+    const powder = this.loopSource(this.brown);
+    this.powderFilter = c.createBiquadFilter();
+    this.powderFilter.type = 'lowpass';
+    this.powderFilter.frequency.value = 700;
+    this.powderGain = c.createGain();
+    this.powderGain.gain.value = 0;
+    powder.connect(this.powderFilter).connect(this.powderGain).connect(this.sfx);
+    // Windböen: zweite, langsamere Schicht (in der Luft und bei Tempo hörbar)
+    const gust = this.loopSource(this.brown);
+    this.gustFilter = c.createBiquadFilter();
+    this.gustFilter.type = 'bandpass';
+    this.gustFilter.frequency.value = 220;
+    this.gustFilter.Q.value = 0.6;
+    const gLfo = c.createOscillator();
+    gLfo.frequency.value = 0.11;
+    const gLg = c.createGain();
+    gLg.gain.value = 90;
+    gLfo.connect(gLg).connect(this.gustFilter.frequency);
+    gLfo.start();
+    this.gustGain = c.createGain();
+    this.gustGain.gain.value = 0;
+    gust.connect(this.gustFilter).connect(this.gustGain).connect(this.sfx);
     // Rail-Grind: metallisches Schleifen
     const grind = this.loopSource(this.noise);
     this.grindFilter = c.createBiquadFilter();
@@ -158,11 +190,13 @@ export class AudioEngine {
   }
 
   // Zusatzgeräusche je Frame: grind 0/1, rumble 0..1, boost 0/1
-  extras({ grind = 0, rumble = 0, boost = 0, speed = 0 }) {
+  extras({ grind = 0, rumble = 0, boost = 0, speed = 0, box = false }) {
     if (!this.ctx) return;
     const t = this.ctx.currentTime;
-    this.grindGain.gain.setTargetAtTime(grind * 0.22, t, 0.03);
-    this.grindFilter.frequency.setTargetAtTime(2600 + speed * 40, t, 0.1);
+    // Box (Kunststoff) klingt tiefer und dumpfer als ein Metall-Rail
+    this.grindGain.gain.setTargetAtTime(grind * (box ? 0.3 : 0.22), t, 0.03);
+    this.grindFilter.frequency.setTargetAtTime((box ? 900 : 2600) + speed * (box ? 15 : 40), t, 0.1);
+    this.grindFilter.Q.setTargetAtTime(box ? 2 : 6, t, 0.05);
     this.rumbleGain.gain.setTargetAtTime(rumble * 0.9, t, 0.2);
     this.hissGain.gain.setTargetAtTime(rumble * rumble * rumble * 0.35, t, 0.15);
     this.boostGain.gain.setTargetAtTime(boost * 0.16, t, 0.08);
@@ -196,12 +230,20 @@ export class AudioEngine {
   }
 
   // jede Frame: Fahrzustand
-  ride({ speed = 0, contact = 0, skid = 0, active = true }) {
+  ride({ speed = 0, contact = 0, skid = 0, active = true, powder = 0, ice = 0, edge = 0, air = false }) {
     if (!this.ctx) return;
     const t = this.ctx.currentTime;
     const s = Math.min(1, speed / 32);
     const on = active ? 1 : 0;
-    this.glideGain.gain.setTargetAtTime(on * contact * (0.05 + s * 0.32), t, 0.05);
+    const hard = 1 - powder;
+    this.glideGain.gain.setTargetAtTime(on * contact * hard * (0.05 + s * 0.32), t, 0.05);
+    // Carven: Kante auf hartem Schnee, ohne Rutschen; auf Eis heller und lauter
+    const carving = Math.min(1, Math.abs(edge) * 1.3) * Math.max(0, 1 - skid / 6) * Math.min(1, speed / 10);
+    this.carveGain.gain.setTargetAtTime(on * contact * hard * carving * (0.1 + ice * 0.15), t, 0.06);
+    this.carveFilter.frequency.setTargetAtTime(1300 + s * 900 + ice * 1200, t, 0.1);
+    this.powderGain.gain.setTargetAtTime(on * contact * powder * (0.12 + s * 0.4), t, 0.08);
+    this.powderFilter.frequency.setTargetAtTime(400 + s * 700, t, 0.1);
+    this.gustGain.gain.setTargetAtTime(on * (s * s * 0.35 + (air ? 0.15 + s * 0.25 : 0)), t, air ? 0.25 : 0.4);
     this.glideFilter.frequency.setTargetAtTime(500 + s * 1400, t, 0.1);
     const sk = Math.min(1, skid / 10);
     this.scrapeGain.gain.setTargetAtTime(on * contact * sk * 0.35, t, 0.04);
@@ -269,10 +311,12 @@ export class AudioEngine {
     this.burst({ dur: 0.35, freq: 600, type: 'bandpass', gain: strong ? 0.35 : 0.2, sweep: 3, q: 0.6 });
   }
 
-  land(impact, quality) {
+  land(impact, quality, powder = 0) {
     const k = Math.min(1, impact / 16);
-    this.thump(70 + k * 30, 0.25 + k * 0.5, 0.22 + k * 0.1);
-    this.burst({ dur: 0.25 + k * 0.25, freq: 900, type: 'lowpass', gain: 0.25 + k * 0.4, sweep: 0.3 });
+    // Tiefschnee schluckt den Aufprall: weniger Wumms, mehr „Puff“
+    this.thump(70 + k * 30, (0.25 + k * 0.5) * (1 - powder * 0.6), 0.22 + k * 0.1);
+    this.burst({ dur: 0.25 + k * 0.25 + powder * 0.3, freq: 900 - powder * 400, type: 'lowpass', gain: 0.25 + k * 0.4, sweep: 0.3 });
+    if (quality === 'sketchy') this.burst({ dur: 0.4, freq: 2600, type: 'highpass', gain: 0.18, sweep: 0.5 });
     if (quality === 'perfect') this.chime([880, 1318.5], 0.12);
   }
 

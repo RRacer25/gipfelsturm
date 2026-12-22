@@ -464,7 +464,7 @@ class Game {
     return {
       onTakeoff: (jumped) => { this.audio.jump(jumped); },
       onLand: ({ quality, impact, result, small }) => {
-        this.audio.land(impact, quality);
+        this.audio.land(impact, quality, 1 - (this.skier.surf?.piste ?? 1));
         if (this.settings.cameraShake) this.chase.kick(Math.min(0.12, impact * 0.006));
         if (!small || impact > 6) this.burstAtFeet(Math.min(40, 8 + impact * 2));
         if (result && this.mode === 'play') {
@@ -590,7 +590,7 @@ class Game {
     }
     const riding = this.mode === 'play' || this.mode === 'finished';
     if (riding) {
-      this.audio.ride({ speed: sk.speed, contact: sk.grounded && sk.state !== 'crash' && !sk.grind ? 1 : 0, skid: sk.skid || 0, active: true });
+      this.audio.ride({ speed: sk.speed, contact: sk.grounded && sk.state !== 'crash' && !sk.grind ? 1 : 0, skid: sk.skid || 0, active: true, powder: 1 - (sk.surf?.piste ?? 1), ice: sk.surf?.ice || 0, edge: sk.edge || 0, air: !sk.grounded && sk.state === 'ride' && !sk.grind });
     }
     if (this.race && (riding || this.mode === 'countdown')) {
       const r = this.race;
@@ -645,7 +645,7 @@ class Game {
         v.y += 0.5;
         this.spray.emit(p0, v, Math.ceil(4 * k), 3, 0.6, 1.2);
       }
-      this.audio.extras({ grind: sk.grind ? 1 : 0, rumble, boost: sk.boosting ? 1 : 0, speed: sk.speed });
+      this.audio.extras({ grind: sk.grind ? 1 : 0, rumble, boost: sk.boosting ? 1 : 0, speed: sk.speed, box: sk.grind?.rail?.style === 'box' });
       if (r.mode === 'avalanche' && this.settings.cameraShake && riding) this.chase.kick(rumble * rumble * dt * 0.6);
       this.ui.setAir(!sk.grounded && sk.state === 'ride');
       // Trick-Anzeige während des Sprungs
