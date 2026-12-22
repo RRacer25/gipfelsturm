@@ -363,6 +363,19 @@ export class Scenery {
     return ng;
   }
 
+  // Auflagehöhe: das Gelände wird in der Ferne grob (8-m-Raster) gezeichnet. Auf Graten liegt es dort tiefer
+  // als das feine Raster → Felsen auf die tiefere der beiden Höhen setzen, damit sie nie schweben.
+  restY(x, z) {
+    const w = this.world;
+    const fine = w.gridHeight(x, z);
+    const st = 4 * w.cell;
+    const fx = (x - w.minX) / st, fz = (z - w.minZ) / st;
+    const i = Math.floor(fx), j = Math.floor(fz), tx = fx - i, tz = fz - j;
+    const h = (a, b) => w.gridHeight(w.minX + a * st, w.minZ + b * st);
+    const coarse = (h(i, j) * (1 - tx) + h(i + 1, j) * tx) * (1 - tz) + (h(i, j + 1) * (1 - tx) + h(i + 1, j + 1) * tx) * tz;
+    return Math.min(fine, coarse);
+  }
+
   buildRocks() {
     const w = this.world;
     const rnd = mulberry32(w.track.seed + 303);
@@ -384,13 +397,13 @@ export class Scenery {
       if (rnd() > p) continue;
       const s = slope > 0.18 ? 1.2 + rnd() * 3.5 : 0.5 + rnd() * 1.4;
       const v = Math.floor(rnd() * 3);
-      lists[v].push({ x, z, y: w.gridHeight(x, z) - s * 0.25, s, r: rnd() * 6.28 });
+      lists[v].push({ x, z, y: this.restY(x, z) - s * 0.25, s, r: rnd() * 6.28 });
       if (e < 50) w.colliders.add({ x, z, r: s * 0.85, h: s * 0.5, type: 'rock', dome: { s, sink: s * 0.25 } });
     }
     // große Felsen im Streckenbereich (aus der Streckendefinition)
     for (const c of w.colliders.list) {
       if (c.type === 'rock' && c.big) {
-        lists[3].push({ x: c.x, z: c.z, y: w.gridHeight(c.x, c.z) - c.scale * 0.3, s: c.scale, r: c.x });
+        lists[3].push({ x: c.x, z: c.z, y: this.restY(c.x, c.z) - c.scale * 0.3, s: c.scale, r: c.x });
       }
     }
     const m4 = new THREE.Matrix4(), qt = new THREE.Quaternion(), sc = new THREE.Vector3(), ps = new THREE.Vector3();
@@ -398,6 +411,7 @@ export class Scenery {
     lists.forEach((list, v) => {
       if (!list.length) return;
       const im = new THREE.InstancedMesh(geos[v % 3], v === 3 ? darkMat : mat, list.length);
+      im.name = 'rocks';
       list.forEach((o, i) => {
         eul.set((o.r * 3) % 0.4, o.r, (o.r * 7) % 0.4);
         qt.setFromEuler(eul);
@@ -899,15 +913,19 @@ export class Scenery {
       cablePts[0].push(p.clone().addScaledVector(perp, 2.3));
       cablePts[1].push(p.clone().addScaledVector(perp, -2.3));
     });
-    const lineMat = new THREE.LineBasicMaterial({ color: '#2a2f36' });
-    cablePts.forEach((pts) => this.group.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), lineMat)));
+    // Seil als dünne Röhre (eine 1-Pixel-Linie war kaum zu sehen; die Sessel wirkten dann wie schwebende Felsen)
+    const cableMat = new THREE.MeshLambertMaterial({ color: '#2a2f36' });
+    cablePts.forEach((pts) => {
+      const curve = new THREE.CatmullRomCurve3(pts, false, 'centripetal');
+      this.group.add(new THREE.Mesh(new THREE.TubeGeometry(curve, Math.min(400, pts.length * 3), 0.11, 4, false), cableMat));
+    });
     // Sessel
     const chairGeo = mergeGeometries([
       paint(new THREE.BoxGeometry(0.06, 2.2, 0.06).translate(0, -1.1, 0), () => [0.2, 0.2, 0.22]),
       paint(new THREE.BoxGeometry(1.6, 0.12, 0.6).translate(0, -2.2, 0.1), () => [0.12, 0.35, 0.75]),
       paint(new THREE.BoxGeometry(1.6, 0.6, 0.1).translate(0, -1.9, -0.18), () => [0.12, 0.35, 0.75]),
     ]);
-    const chairsPerSide = Math.floor(dist / 28);
+    const chairsPerSide = Math.floor(dist / 42);
     const im = new THREE.InstancedMesh(chairGeo, new THREE.MeshLambertMaterial({ vertexColors: true }), chairsPerSide * 2);
     im.frustumCulled = false;
     this.group.add(im);
