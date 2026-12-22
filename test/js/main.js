@@ -346,7 +346,10 @@ class Game {
     this.mode = 'countdown';
     this.lastCount = null;
     if (!store.get('seenHelp2', false)) {
-      const tip = this.touchEnabled() ? 'Boost-Knopf halten, wenn die blaue Leiste gefüllt ist' : 'Halte W für Tempo · Shift zündet den Boost';
+      const boost = !!this.settings.boost;
+      const tip = this.touchEnabled()
+        ? (boost ? 'Boost-Knopf halten, wenn die blaue Leiste gefüllt ist' : 'Lenkhilfe und Boost findest du in den Einstellungen')
+        : (boost ? 'Halte W für Tempo · Shift zündet den Boost' : 'W = Hocke für Tempo · S bremsen · A/D lenken');
       this.ui.toast(MODES[m].name, tip, 4);
       store.set('seenHelp2', true);
     } else {
