@@ -100,6 +100,7 @@ class Game {
       if (document.hidden && this.mode === 'play') this.action('pause');
     });
     await this.loadTrack(this.trackDef);
+    this.syncSponsorGear();
     if (account.needsAuthPrompt()) this.ui.openAuth('login');
     else this.ui.show('menu');
     this.loop();
@@ -240,6 +241,7 @@ class Game {
       this.audio.silenceRide();
     }
     this.gearShow?.setVisible(id === 'inventory');
+    if (id === 'menu' || id === 'rider' || id === 'inventory' || id === 'sponsors') this.syncSponsorGear();
     if (id === 'rider' || id === 'inventory') {
       this.mode = 'rider';
       this.placeAtStart();
@@ -256,7 +258,7 @@ class Game {
   setLook(l) {
     this.look = { ...this.look, ...l };
     store.set('look', this.look);
-    this.model.setLook(this.look);
+    this.model?.setLook(this.look);
   }
 
   setName(n) {
@@ -980,9 +982,19 @@ class Game {
     });
     if (!res) return null;
     Sponsors.addToEval(ev, res);
-    if (res.completed) this.ui.toast(`Vertrag mit ${res.name} erfüllt!`, 'Pro-Modell freigeschaltet');
+    if (res.completed) this.ui.toast(`Vertrag mit ${res.name} erfüllt!`, 'Pro-Outfit und Pro-Modell freigeschaltet');
+    if (res.gifts?.length) this.ui.gifts(res.gifts);
     else if (res.newGoals.length) this.ui.toast('Sponsor-Ziel geschafft!', res.newGoals.join(' · '));
     return res;
+  }
+
+  // Sponsor-Ausstattung abgleichen: alte Spielstände (vor der Sponsor-Kleidung) bekommen Outfits nachträglich,
+  // ein getragenes Outfit, das man (z. B. nach einem Kontowechsel) nicht besitzt, wird abgelegt.
+  syncSponsorGear() {
+    const gifts = this.sponsors.syncRewards();
+    if (gifts.length) this.ui?.gifts(gifts);
+    const o = this.look.outfit;
+    if (o && o !== 'none' && !this.progress.outfitOwned(o)) this.setLook({ outfit: 'none' });
   }
 
   // Logo des aktiven Sponsors am Start und im HUD aktualisieren

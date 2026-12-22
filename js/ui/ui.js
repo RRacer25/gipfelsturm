@@ -4,10 +4,11 @@ import { QUALITY } from '../core/settings.js';
 import { MODES, SPECIALS, priceOf, MEDAL_LABEL } from '../game/progress.js';
 import { account } from '../core/account.js';
 import { store as storeRef } from '../core/storage.js';
-import { SKINS, EQUIP, skinPreview, skinById } from '../player/skins.js';
+import { EQUIP, skinPreview, skinById } from '../player/skins.js';
 import { DEFAULT_LOOK } from '../player/skier-model.js';
 import { HAIR_COLORS } from '../player/hair.js';
 import { renderSponsors, updateHudSponsor, menuSponsorText, sponsorFinishHtml } from './sponsors-ui.js';
+import { outfitChipUrl } from '../player/sponsor-outfit.js';
 
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -81,6 +82,9 @@ export class UI {
     this.prev = 'menu';
     this.trickTimer = 0;
     this.toastTimer = 0;
+    this.giftQueue = [];
+    this.giftUntil = 0; // Echtzeit (ms), unabhängig von Zeitlupe und Bildrate
+    this.giftNext = 0;
     document.addEventListener('click', (e) => {
       const go = e.target.closest('[data-go]');
       const act = e.target.closest('[data-act]');
@@ -255,6 +259,7 @@ export class UI {
     $('#riderName').disabled = !!account.current;
     $('#riderName').title = account.current ? 'Mit Konto fährst du unter deinem Kontonamen' : '';
     $('#riderWallet').innerHTML = `${coin(pr.coins)} · <span class="stars-inline">★</span> ${pr.totalStars()}`;
+    this.renderOutfits($('#riderOutfit'), () => this.renderRider());
     const idxOf = (key, c) => LOOK_OPTIONS[key].colors.indexOf(c);
     const presetMissing = (p) => Object.entries(p.look).filter(([k, c]) => !pr.isOwned(k, c, idxOf(k, c)));
     $('#riderPresets').innerHTML = LOOK_PRESETS.map((p, i) => {
@@ -317,6 +322,25 @@ export class UI {
     }
   }
 
+  // Sponsor-Outfits: nur die, die man besitzt (sonst bleibt der Bereich leer). Gesicht und Haare bleiben beim Wechsel.
+  renderOutfits(el, rerender, label = 'Outfit', note = 'Sponsor-Outfit an: Die Farben unten gelten für deine eigene Kleidung. Gesicht, Frisur und Schnitt bleiben.') {
+    if (!el) return;
+    const g = this.game;
+    const outs = g.progress.ownedOutfits();
+    if (!outs.length) { el.innerHTML = ''; return; }
+    const cur = g.look.outfit || 'none';
+    const L = g.look;
+    const own = `<button data-outfit="none" class="${cur === 'none' ? 'on' : ''}"><i class="own" style="background:linear-gradient(180deg, ${L.jacket} 0 62%, ${L.pants} 62%)"></i>Eigene Kleidung</button>`;
+    el.innerHTML = `<div class="field">${label ? `<span>${esc(label)}</span>` : ''}<div class="outfit-pick">${own}${outs.map((o) => `<button data-outfit="${o.id}" class="${cur === o.id ? 'on' : ''}" title="${esc(o.name)}">${o.pro ? '<span class="pro">PRO</span>' : ''}<img src="${outfitChipUrl(o.id)}" alt="">${esc(o.short)}</button>`).join('')}</div></div>${cur !== 'none' && note ? `<p class="outfit-note">${esc(note)}</p>` : ''}`;
+    for (const b of el.querySelectorAll('[data-outfit]')) {
+      b.onclick = () => {
+        g.audio.click();
+        g.setLook({ outfit: b.dataset.outfit });
+        rerender();
+      };
+    }
+  }
+
   // ---------- Inventar ----------
   renderInventory() {
     const g = this.game;
@@ -337,14 +361,14 @@ export class UI {
     }
     $('#invSkinTitle').textContent = equip === 'board' ? 'Snowboard-Skins' : 'Ski-Skins';
     const cur = equip === 'board' ? g.look.boardSkin || 'std' : g.look.skiSkin || 'std';
-    $('#skinGrid').innerHTML = SKINS.map((sk) => {
+    // Sponsor-Skins erscheinen erst, wenn man sie hat (keine gesperrten Vorschauen)
+    $('#skinGrid').innerHTML = pr.inventorySkins().map((sk) => {
       const owned = pr.skinOwned(sk.id);
       // Oberseite und Belag nebeneinander
       const url = skinPreview(sk.id, equip, g.look.skis);
       const baseUrl = skinPreview(sk.id, equip, g.look.skis, 'base');
       const art = `<i style="background-image:url(${url})"></i><i class="base" style="background-image:url(${baseUrl})"></i>`;
       const price = owned ? `<span class="price have">${cur === sk.id ? 'Ausgerüstet' : 'Im Besitz'}</span>`
-        : sk.sponsor ? `<span class="price">${sk.exclusive ? 'Vertrag erfüllen' : 'Sponsor-Vertrag'}</span>`
         : sk.stars ? `<span class="price">★ ${sk.stars} Sterne</span>` : `<span class="price">${coin(sk.price)}</span>`;
       const cls = ['skin-card', cur === sk.id ? 'on' : '', owned ? '' : 'locked', sk.glow ? 'glow' : '', sk.holo ? 'holo' : '', sk.metal >= 0.9 || sk.id === 'ice' ? 'metal' : ''].join(' ');
       const fx = sk.glow ? 'LEUCHTET' : sk.holo ? 'HOLO' : sk.metal >= 0.9 ? 'CHROM' : '';
@@ -356,7 +380,7 @@ export class UI {
         const id = b.dataset.skin;
         const sk = skinById(id);
         if (!pr.skinOwned(id)) {
-          if (sk.sponsor) return this.invMsg(sk.exclusive ? `${sk.name}: erfülle den Sponsor-Vertrag, dann gehört es dir (Menü › Sponsoren).` : `${sk.name}: unterschreib den Sponsor-Vertrag (Menü › Sponsoren).`);
+          if (sk.sponsor) return;
           if (sk.stars) return this.invMsg(`${sk.name} wird mit ${sk.stars} Sternen freigeschaltet (du hast ${pr.totalStars()}).`);
           if (!pr.buySkin(id)) return this.invMsg(`${sk.name} kostet ${sk.price} Münzen, du hast ${pr.coins}.`);
           g.audio.coin(true);
@@ -365,6 +389,11 @@ export class UI {
         this.renderInventory();
         this.invMsg(`${sk.name}: ${sk.desc}`, true);
       };
+    }
+    const box = $('#invOutfits');
+    if (box) {
+      this.renderOutfits(box, () => this.renderInventory(), null, 'Sponsor-Outfit an: Gesicht, Frisur und Schnitt bleiben. Eigene Farben stellst du unter Charakter ein.');
+      if (box.innerHTML) box.insertAdjacentHTML('afterbegin', '<h3 class="inv-h" style="margin-top:16px">Sponsor-Outfits</h3>');
     }
   }
 
@@ -771,6 +800,21 @@ export class UI {
     this.toastTimer = hold;
   }
 
+  // Geschenk-Meldungen (z. B. vom Sponsor) nacheinander zeigen, auch in Menüs
+  gifts(list) {
+    for (const t of list || []) if (t) this.giftQueue.push(t);
+    if (!this.giftUntil && this.giftQueue.length) this.nextGift();
+  }
+
+  nextGift() {
+    const el = $('#giftToast');
+    const t = this.giftQueue.shift();
+    if (!el || !t) return;
+    el.innerHTML = `${esc(t)}<small>Liegt jetzt in deinem Inventar</small>`;
+    el.classList.add('show');
+    this.giftUntil = performance.now() + 3200;
+  }
+
   hideToast() {
     $('#toast').classList.remove('show');
     this.toastTimer = 0;
@@ -791,6 +835,9 @@ export class UI {
   tick(dt) {
     if (this.trickTimer > 0 && (this.trickTimer -= dt) <= 0) this.clearTrick();
     if (this.toastTimer > 0 && (this.toastTimer -= dt) <= 0) this.hideToast();
+    const now = performance.now();
+    if (this.giftUntil && now >= this.giftUntil) { $('#giftToast')?.classList.remove('show'); this.giftUntil = 0; this.giftNext = now + 350; }
+    else if (!this.giftUntil && this.giftQueue.length && now >= this.giftNext) this.nextGift();
   }
 
   showFinish(r) {

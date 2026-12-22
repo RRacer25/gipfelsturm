@@ -1,7 +1,8 @@
 // Fortschritt: Münzkasse, freigeschaltete Ausrüstung, Sterne (Herausforderungen), Medaillen und Geister.
 
 import { store } from '../core/storage.js';
-import { skinById } from '../player/skins.js';
+import { skinById, SKINS } from '../player/skins.js';
+import { SPONSOR_OUTFITS } from './sponsors.js';
 
 export const MEDALS = ['bronze', 'silver', 'gold'];
 export const MEDAL_LABEL = { gold: 'Gold', silver: 'Silber', bronze: 'Bronze' };
@@ -95,10 +96,31 @@ export class Progress {
     return true;
   }
 
-  // Skin schenken (z. B. vom Sponsor)
+  // Skin schenken (z. B. vom Sponsor); true, wenn er neu ist
   grantSkin(id) {
-    if (this.owned[`skin:${id}`]) return;
+    if (this.owned[`skin:${id}`]) return false;
     store.set('owned', { ...this.owned, [`skin:${id}`]: true });
+    return true;
+  }
+
+  // Inventar: Sponsor-Skins tauchen erst auf, wenn man sie besitzt (keine gesperrten Vorschauen)
+  inventorySkins() {
+    return SKINS.filter((sk) => !sk.sponsor || this.skinOwned(sk.id));
+  }
+
+  // Sponsor-Outfits (nur über Verträge, nie zu kaufen)
+  outfitOwned(id) {
+    return !!this.owned[`outfit:${id}`];
+  }
+
+  grantOutfit(id) {
+    if (!SPONSOR_OUTFITS.some((o) => o.id === id) || this.outfitOwned(id)) return false;
+    store.set('owned', { ...this.owned, [`outfit:${id}`]: true });
+    return true;
+  }
+
+  ownedOutfits() {
+    return SPONSOR_OUTFITS.filter((o) => this.outfitOwned(o.id));
   }
 
   medalFor(track, time) {

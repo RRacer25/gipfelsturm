@@ -162,7 +162,7 @@ function segD(u, v, u0, v0, u1, v1) {
   const t = Math.max(0, Math.min(1, (px * dx + py * dy) / (dx * dx + dy * dy)));
   return Math.hypot(px - dx * t, py - dy * t);
 }
-function seams(style, u, v, xs) {
+export function seams(style, u, v, xs) {
   const du = Math.min(u, 1 - u), um = u > 0.5 ? 1 - u : u; // um: gespiegelt auf die linke Seite
   if (Math.abs(Math.abs(xs) - 1) < 0.0009) return 0.82; // Seitennähte
   if (style === 'puffer') {

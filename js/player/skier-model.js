@@ -8,6 +8,7 @@ import { clothNormal, addWind, jacketPattern } from './cloth.js';
 import { shellGeo, crumple, iridiumTexture, mirrorLensTexture, gloveGeometry, thumbGeometry } from './outfit.js';
 import { buildFace, domeGeometry, edgeFn } from './face.js';
 import { Hair } from './hair.js';
+import { applyOutfit, jacketTexture, sleeveTexture, legTexture, helmetTexture, cuffTexture, strapTexture } from './sponsor-outfit.js';
 
 export const DEFAULT_LOOK = {
   jacket: '#e8352b',
@@ -36,10 +37,11 @@ export const DEFAULT_LOOK = {
   gogglePos: 'auto', // 'auto' (Vorschau Stirn, Fahren Augen) | 'eyes' | 'forehead'
   hair: 'long', // 'short' | 'ponytail' | 'long' | 'braids' | 'curls'
   hairColor: '#3a2a20',
+  outfit: 'none', // 'none' = eigene Kleidung, sonst Sponsor-Outfit (z. B. 'sp_knusper', 'sp_knusper_pro')
 };
 
 // Teile, deren Wechsel das Modell neu aufbaut
-const SHAPE_KEYS = ['fit', 'head', 'jacketStyle', 'pantsStyle', 'goggleStyle', 'lens', 'hands', 'pack', 'skin', 'face', 'beard', 'eyes', 'hair', 'hairColor'];
+const SHAPE_KEYS = ['fit', 'head', 'jacketStyle', 'pantsStyle', 'goggleStyle', 'lens', 'hands', 'pack', 'skin', 'face', 'beard', 'eyes', 'hair', 'hairColor', 'outfit'];
 
 // Alte Spielstände: Rennanzug hatte immer schmale Hose und Rucksack
 export function upgradeLook(saved = {}) {
@@ -66,6 +68,7 @@ export class SkierModel {
 
   constructor(look = DEFAULT_LOOK) {
     this.look = { ...DEFAULT_LOOK, ...look };
+    this.eff = applyOutfit(this.look); // Optik mit Sponsor-Outfit (Farben ersetzt, Gesicht/Haare/Schnitt bleiben)
     this.root = new THREE.Group();
     this.root.name = 'skier';
     this.mats = {};
@@ -83,7 +86,7 @@ export class SkierModel {
 
   mat(key, opts = {}) {
     const m = new THREE.MeshStandardMaterial({
-      color: this.look[key] ?? opts.color,
+      color: this.eff[key] ?? opts.color,
       roughness: opts.rough ?? 0.7,
       metalness: opts.metal ?? 0,
       envMap: SkierModel.envMap,
@@ -100,11 +103,12 @@ export class SkierModel {
   setLook(look) {
     const before = this.look;
     this.look = { ...this.look, ...look };
+    this.eff = applyOutfit(this.look);
     for (const [k, m] of Object.entries(this.mats)) {
       const key = m.userData.key || k;
-      if (typeof this.look[key] === 'string' && this.look[key][0] === '#') m.color.set(this.look[key]);
+      if (typeof this.eff[key] === 'string' && this.eff[key][0] === '#') m.color.set(this.eff[key]);
     }
-    if (this.trimMat) this.trimMat.color.set(this.look.goggles);
+    if (this.trimMat) this.trimMat.color.set(this.eff.trim || this.eff.goggles);
     if (SHAPE_KEYS.some((k) => before[k] !== this.look[k])) {
       this.equip = this.look.equip === 'board' ? 'board' : 'ski';
       return this.rebuild();
@@ -126,7 +130,7 @@ export class SkierModel {
   // Farben, die von mehreren Teilen abhängen (Muster, Ärmel, Kapuze, Bündchen) neu setzen
   updateColors() {
     if (!this.shade) return;
-    const L = this.look;
+    const L = this.eff;
     const tone = (hex, k) => {
       const c = new THREE.Color(hex);
       const hsl = {};
@@ -136,13 +140,17 @@ export class SkierModel {
     const pat = L.pattern || 'solid';
     const accent = L.accent || '#15181c';
     const style = ['anorak', 'puffer'].includes(L.jacketStyle) ? L.jacketStyle : 'shell';
-    const tex = jacketPattern(pat, L.jacket, accent, L.goggles, style);
+    const sponsor = pat === 'sponsor' ? L.sponsorOutfit : null;
+    const tex = sponsor ? jacketTexture(sponsor, style, this.hemY0 ?? -0.19) : jacketPattern(pat, L.jacket, accent, L.goggles, style);
     const jm = this.jacketMat;
     if (tex) { jm.map = tex; jm.color.set('#ffffff'); } else { jm.map = null; jm.color.set(L.jacket); }
     jm.needsUpdate = true;
-    // Ärmel: bei „diagonal“ ein Ärmel in der Zweitfarbe, sonst Grundfarbe
-    this.sleeveMats[0].color.set(pat === 'split' ? accent : L.jacket);
-    this.sleeveMats[1].color.set(L.jacket);
+    // Ärmel: bei „diagonal“ ein Ärmel in der Zweitfarbe, sonst Grundfarbe; Sponsor: Name bzw. Logo am Ärmel
+    this.sleeveMats.forEach((m, i) => {
+      const st = sponsor ? sleeveTexture(sponsor, i === 0 ? 1 : -1) : null;
+      if ((m.map || null) !== st) { m.map = st; m.needsUpdate = true; }
+      m.color.set(st ? '#ffffff' : i === 0 && pat === 'split' ? accent : L.jacket);
+    });
     this.hoodMat.color.set(pat === 'block' ? accent : L.jacket);
     if (this.hemMat) this.hemMat.color.set(pat === 'split' ? accent : L.jacket);
     this.shade.jacket.color.copy(pat === 'solid' ? tone(L.jacket, 0.55) : new THREE.Color(accent));
@@ -176,7 +184,8 @@ export class SkierModel {
   }
 
   build() {
-    const L = this.look;
+    const L = this.eff;
+    const sponsor = L.sponsorOutfit || null;
     const free = L.fit !== 'race'; // Freeride: weit geschnitten; Rennanzug: eng
     const style = ['anorak', 'puffer'].includes(L.jacketStyle) ? L.jacketStyle : 'shell';
     const baggy = L.pantsStyle !== 'slim';
@@ -203,6 +212,15 @@ export class SkierModel {
     const jacket = this.jacketMat;
     const pants = cloth(this.mat('pants', { rough: 0.85, env: 0.35 }), 'pants', [2, 3], baggy ? 1.7 : 1.1, baggy ? 0.9 : 0.7);
     pants.side = THREE.DoubleSide; // offene Hosenbeine unten
+    // Sponsor-Hose: Hosenbeine mit Streifen, links mit Logo (Bund und Taschen bleiben einfarbig)
+    const shinBot0 = -THIGH - SHIN + (baggy ? 0.0 : 0.06);
+    const legMats = sponsor ? [true, false].map((logo) => {
+      const m = cloth(this.plain('#ffffff', 0.85, 0, 0.35), 'pants', [2, 3], baggy ? 1.7 : 1.1, baggy ? 0.9 : 0.7);
+      m.map = legTexture(sponsor, shinBot0, logo);
+      if (!m.map) m.color.set(L.pants);
+      m.side = THREE.DoubleSide;
+      return m;
+    }) : [pants, pants];
     const jacketSoft = cloth(this.mat(null, { color: L.jacket, rough: 0.6, env: 0.45 }), 'pants', [2, 2], 1.6, 0.6);
     this.mats.jacketSoft = jacketSoft;
     jacketSoft.userData.key = 'jacket';
@@ -218,7 +236,7 @@ export class SkierModel {
     const helmet = this.mat('helmet', beanie ? { rough: 0.95, env: 0.2 } : { rough: 0.22, metal: 0.05, env: 1.0 });
     if (beanie) cloth(helmet, 'gloves', [6, 1], 0.4, 1.1); // Strickrippen
     const gloves = cloth(this.mat('gloves', { rough: 0.75 }), 'gloves', [1, 1], 0.3, 0.7);
-    this.trimMat = this.plain(L.goggles, 0.35, 0.2, 0.8); // Akzente in Brillenfarbe
+    this.trimMat = this.plain(L.trim || L.goggles, 0.35, 0.2, 0.8); // Akzente in Brillenfarbe (Sponsor: Firmenfarbe)
     const dark = this.plain('#14171c', 0.6, 0, 0.3);
     const strapM = this.plain('#1c2026', 0.8);
     this.dark = dark;
@@ -288,7 +306,7 @@ export class SkierModel {
       });
       const shin = new THREE.Group();
       shin.position.y = -THIGH;
-      this.skinTube(legGeo, pants, thigh, [thigh, shin], (x, y) => {
+      this.skinTube(legGeo, legMats[side > 0 ? 0 : 1], thigh, [thigh, shin], (x, y) => {
         const w = sstep(-THIGH + 0.08, -THIGH - 0.08, y);
         return [1 - w, w];
       });
@@ -297,7 +315,7 @@ export class SkierModel {
         const pocket = add(thigh, new THREE.BoxGeometry(0.03, 0.12, 0.1), pants, side * (tr[1] + 0.008), -THIGH * 0.55, 0.0);
         pocket.rotation.z = side * 0.06;
         add(thigh, new THREE.BoxGeometry(0.036, 0.03, 0.105), pants, side * (tr[1] + 0.012), -THIGH * 0.55 + 0.06, 0.0, false);
-        if (side > 0) {
+        if (side > 0 && !sponsor) {
           // Aufnäher in Brillenfarbe
           const patch = add(thigh, new THREE.PlaneGeometry(0.05, 0.035), this.trimMat, tr[0] * 0.75, -0.08, tr[0] * 0.68, false);
           patch.rotation.y = 0.85;
@@ -313,6 +331,7 @@ export class SkierModel {
     this.pelvis.add(this.torso);
     const W = free ? (puffer ? 1.07 : 1) : puffer ? 0.94 : 0.86;
     const hemY = free ? (puffer ? -0.1 : style === 'anorak' ? -0.15 : -0.19) : -0.03;
+    this.hemY0 = hemY; // für die Sponsor-Jacke (Lage von Brust- und Rückenlogo)
     const drop = free ? (puffer ? 0.03 : 0.08) : 0.02;
     const tor = [
       { y: hemY, rx: 0.218, rf: 0.17, rb: 0.175, drop },
@@ -594,8 +613,16 @@ export class SkierModel {
   }
 
   // Kopf mit Gesicht, Kopfbedeckung und Brille
-  buildHead(head, { helmet, dark }) {
-    const L = this.look;
+  buildHead(head, { helmet, dark, cloth }) {
+    const L = this.eff;
+    const sponsor = L.sponsorOutfit || null;
+    // Sponsor: Logo-Schale für Helm bzw. Mützen-Umschlag (eigene Materialien, weiß mit Textur)
+    const logoMat = (tex, beanie) => {
+      if (!tex) return helmet;
+      const m = beanie ? cloth(this.plain('#ffffff', 0.95, 0, 0.2), 'gloves', [6, 1], 0.4, 1.1) : this.plain('#ffffff', 0.22, 0.05, 1.0);
+      m.map = tex;
+      return m;
+    };
     const H = this.head;
     const add = (geo, mat, x = 0, y = 0, z = 0, shadow = false) => {
       const m = new THREE.Mesh(geo, mat);
@@ -621,7 +648,7 @@ export class SkierModel {
       hatEdge = edge;
       const capGeo = crumple(domeGeometry({ rx: 0.082, ry: 0.142, rz: 0.104, cz: -0.006, edge: (a) => edge(a) + 0.03, segW: 28, segH: 10 }), 0.018, 5);
       add(capGeo, helmet, 0, 0, 0, true);
-      add(domeGeometry({ rx: 0.086, ry: 0.146, rz: 0.108, cz: -0.006, edge, band: 0.046, segW: 32, segH: 3 }), helmet, 0, 0, 0, true);
+      add(domeGeometry({ rx: 0.086, ry: 0.146, rz: 0.108, cz: -0.006, edge, band: 0.046, segW: 32, segH: 3 }), sponsor ? logoMat(cuffTexture(sponsor), true) : helmet, 0, 0, 0, true);
       // Bommel: Rauschen nach Position, damit die Flächen geschlossen bleiben
       const pomGeo = new THREE.IcosahedronGeometry(0.04, 2);
       const pp = pomGeo.attributes.position;
@@ -638,7 +665,7 @@ export class SkierModel {
         // klassischer Helm mit Lüftungsschlitzen und Randleiste
         const edge = edgeFn(0.05, -0.036, -0.03);
         hatEdge = edge;
-        add(domeGeometry({ rx: 0.115, ry: 0.128, rz: 0.134, y0: 0.02, cz: -0.008, edge }), helmet, 0, 0, 0, true);
+        add(domeGeometry({ rx: 0.115, ry: 0.128, rz: 0.134, y0: 0.02, cz: -0.008, edge }), sponsor ? logoMat(helmetTexture(sponsor)) : helmet, 0, 0, 0, true);
         add(domeGeometry({ rx: 0.117, ry: 0.13, rz: 0.136, y0: 0.02, cz: -0.008, edge: (a) => edge(a) - 0.001, band: 0.008, segW: 32, segH: 1 }), dark);
         // Lüftungsschlitze liegen auf der Schale auf (Höhe folgt der Wölbung)
         for (const x of [-0.045, 0, 0.045]) add(new THREE.BoxGeometry(0.014, 0.008, 0.07), dark, x, 0.02 + 0.128 * Math.sqrt(1 - (x / 0.115) ** 2) - 0.003, -0.01);
@@ -646,7 +673,7 @@ export class SkierModel {
         // Freeride-Helm: flach und rund, ohne Visier, Brillenband außen
         const edge = edgeFn(0.044, -0.028, -0.024);
         hatEdge = edge;
-        add(domeGeometry({ rx: 0.117, ry: 0.12, rz: 0.134, y0: 0.022, cz: -0.01, edge }), helmet, 0, 0, 0, true);
+        add(domeGeometry({ rx: 0.117, ry: 0.12, rz: 0.134, y0: 0.022, cz: -0.01, edge }), sponsor ? logoMat(helmetTexture(sponsor)) : helmet, 0, 0, 0, true);
         add(domeGeometry({ rx: 0.12, ry: 0.123, rz: 0.137, y0: 0.022, cz: -0.01, edge: (a) => edge(a) - 0.002, band: 0.01, segW: 32, segH: 1 }), dark);
         gogY = 0.045; strapR = 0.124; strapZ = 1.17; strapCz = -0.01; // Band liegt außen auf der Schale
       }
@@ -665,7 +692,10 @@ export class SkierModel {
     // Haare kommen unter der Kopfbedeckung hervor (Kinder des Kopfes: in der Ego-Sicht mit ausgeblendet)
     this.hair = new Hair(H, { look: L, head, edge: hatEdge, env: SkierModel.envMap, wind: this.wind, ...this.torsoShape });
     // Brillenband
-    const strap = add(new THREE.CylinderGeometry(strapR, strapR, 0.03, 24, 1, true), this.trimMat, 0, gogY, strapCz);
+    const strapTex = sponsor ? strapTexture(sponsor) : null;
+    const strapMat = strapTex ? this.plain('#ffffff', 0.7, 0, 0.3) : this.trimMat;
+    if (strapTex) strapMat.map = strapTex; // Sponsor-Name wiederholt auf dem Band
+    const strap = add(new THREE.CylinderGeometry(strapR, strapR, 0.03, 24, 1, true), strapMat, 0, gogY, strapCz);
     strap.scale.z = strapZ;
     // Brille: Rahmen und Glas, zylindrisch (flach) oder sphärisch (gewölbt)
     const lensMat = this.lensMaterial();

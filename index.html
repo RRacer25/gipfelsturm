@@ -100,6 +100,7 @@
   <div class="panel side">
     <header><button class="back" data-go="menu" aria-label="Zurück">‹</button><h2>Charakter</h2><span class="hdr-sub" id="riderWallet"></span></header>
     <label class="field"><span>Fahrername</span><input id="riderName" maxlength="16" autocomplete="off" placeholder="Dein Name"></label>
+    <div id="riderOutfit"></div>
     <div id="riderPresets" class="presets"></div>
     <div id="riderStyle"></div>
     <div id="riderOptions"></div>
@@ -113,6 +114,7 @@
     <div class="equip-pick" id="equipPick"></div>
     <h3 class="inv-h" id="invSkinTitle">Ski-Skins</h3>
     <div class="skin-grid" id="skinGrid"></div>
+    <div id="invOutfits"></div>
     <p class="note" id="invMsg">Skins kaufst du einmal und kannst sie auf Ski und Snowboard nutzen. Besondere Skins gibt es für Sterne.</p>
   </div>
 </section>
@@ -261,6 +263,7 @@
   </div>
 </section>
 
+<div id="giftToast" class="gift-toast" role="status" aria-live="polite"></div>
 <div id="rotate"><div><b>Bitte Gerät drehen</b><span>Gipfelsturm spielt man im Querformat.</span></div></div>
 
 <script type="module" src="js/main.js"></script>
