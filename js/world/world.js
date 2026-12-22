@@ -315,6 +315,8 @@ export class World {
         const R = half + margin + 1;
         const tx = p.tx[k], tz = p.tz[k];
         const bank = p.bank[k];
+        // Gefälle entlang des Pfads: Zellen zwischen zwei Abtastpunkten bekommen die passende Zwischenhöhe (sonst Treppen)
+        const dyds = (p.y[Math.min(p.count - 1, k + 1)] - p.y[Math.max(0, k - 1)]) / (k > 0 && k < p.count - 1 ? 2 : 1);
         const i0 = Math.max(0, Math.floor((px - R - minX) / cell));
         const i1 = Math.min(nx - 1, Math.ceil((px + R - minX) / cell));
         const j0 = Math.max(0, Math.floor((pz - R - minZ) / cell));
@@ -333,7 +335,7 @@ export class World {
             if (e < edge[idx]) {
               edge[idx] = e;
               const lc = clamp(l, -half, half);
-              trackY[idx] = py + bank * lc; // Querneigung nur auf der Fahrfläche
+              trackY[idx] = py + dyds * along + bank * lc; // Querneigung nur auf der Fahrfläche
               if (pipe) {
                 // Halfpipe-Wand: Viertelkreis bis zur Höhe h, oben flaches Deck
                 const { r: pr, h: ph } = pipe.q;

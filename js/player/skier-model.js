@@ -25,6 +25,8 @@ const THIGH = 0.45, SHIN = 0.46, ANKLE = 0.13;
 const SKI_FOOT_X = 0.115;
 const STANCE = -1.35; // Snowboard: Körper quer zum Brett (Regular, linker Fuß vorne), leicht geöffnet
 const BOARD_FEET = 0.27; // Abstand der Bindungen von der Brettmitte
+const AXIS_Z = new THREE.Vector3(0, 0, 1), AXIS_Y = new THREE.Vector3(0, 1, 0);
+const NO_CONTACT = [{ dy: 0, pitch: 0 }, { dy: 0, pitch: 0 }];
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 
@@ -548,7 +550,10 @@ export class SkierModel {
       this.sprayPoints.push({ obj: board, local: new THREE.Vector3(0.1, 0.02, -0.62) }, { obj: board, local: new THREE.Vector3(-0.1, 0.02, -0.62) });
       // Fußpunkte im Körperraum (Körper ist um STANCE gedreht)
       const inv = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), -STANCE);
-      for (const leg of this.legs) leg.foot.set(0, ANKLE + 0.06, leg.side * BOARD_FEET).applyQuaternion(inv);
+      for (const leg of this.legs) {
+        leg.foot.set(0, ANKLE + 0.06, leg.side * BOARD_FEET).applyQuaternion(inv);
+        leg.footRoot = new THREE.Vector3(0, ANKLE + 0.06, leg.side * BOARD_FEET);
+      }
       this.body.rotation.y = STANCE;
       for (const a of this.arms) a.pole.visible = false;
     } else {
@@ -589,7 +594,10 @@ export class SkierModel {
         this.boots.push(b);
         this.sprayPoints.push({ obj: ski, local: new THREE.Vector3(0, 0.02, -0.55) });
       }
-      for (const leg of this.legs) leg.foot.set(leg.side * SKI_FOOT_X, ANKLE + 0.06, 0.02);
+      for (const leg of this.legs) {
+        leg.foot.set(leg.side * SKI_FOOT_X, ANKLE + 0.06, 0.02);
+        leg.footRoot = new THREE.Vector3(leg.side * SKI_FOOT_X, ANKLE + 0.06, 0.02);
+      }
       this.body.rotation.y = 0;
       for (const a of this.arms) a.pole.visible = true;
     }
@@ -663,6 +671,38 @@ export class SkierModel {
       hipX = -steer * Math.min(1, speed / 15) * 0.06;
     }
     this.pelvis.position.set(hipX, hipY, hipZ);
+    // Kurvenlage: der Körper kippt über den Füßen in die Kurve, Ski/Brett bleiben auf dem Schnee und gehen auf die Kante
+    const gl = clamp(p.groundLean || 0, -0.8, 0.8);
+    const stanceY = board ? STANCE : 0;
+    const qb = this._qb || (this._qb = new THREE.Quaternion());
+    const qs = this._qs || (this._qs = new THREE.Quaternion());
+    qb.setFromAxisAngle(AXIS_Z, gl);
+    qs.setFromAxisAngle(AXIS_Y, stanceY);
+    this.body.quaternion.copy(qb).multiply(qs);
+    const piv = this._piv || (this._piv = new THREE.Vector3());
+    piv.set(0, 0.12, 0).applyQuaternion(qb);
+    this.body.position.set(0, 0.12 - piv.y, -piv.z).setX(-piv.x);
+    // Bodenkontakt: jeder Ski (bzw. das Brett) folgt dem Gelände an Spitze und Ende
+    const ct = p.contact || NO_CONTACT;
+    const tilt = board ? gl * 0.85 : gl * 0.75;
+    this.skis.forEach((ski, i) => {
+      const c = ct[board ? 0 : i] || NO_CONTACT[0];
+      ski.position.y = c.dy;
+      ski.rotation.x = -c.pitch;
+      ski.rotation.z = tilt;
+    });
+    this.body.updateMatrix();
+    const inv = this._inv || (this._inv = new THREE.Matrix4());
+    inv.copy(this.body.matrix).invert();
+    for (const leg of this.legs) {
+      if (!leg.footRoot) continue;
+      const c = ct[board ? 0 : leg.side > 0 ? 0 : 1] || NO_CONTACT[0];
+      const fz = leg.footRoot.z;
+      leg.foot.copy(leg.footRoot);
+      leg.foot.y += c.dy + fz * c.pitch;
+      leg.foot.x += Math.sin(tilt) * (leg.footRoot.y - 0.05);
+      leg.foot.applyMatrix4(inv);
+    }
     // Beine per IK zu den Füßen
     for (const leg of this.legs) {
       const hx = hipX + leg.side * 0.095;
@@ -681,11 +721,12 @@ export class SkierModel {
     // Oberkörper
     let lean = 0.18 + crouch * 0.35 + p.tuck * 0.55 + (p.brake || 0) * -0.1 + (p.flipTuck || 0) * 0.3 + d.pitch;
     let twist = -steer * 0.25 + (p.brakeTwist || 0);
-    let roll = steer * 0.08 + d.roll + (board ? 0 : steer * Math.min(1, speed / 15) * 0.12);
+    // Oberkörper bleibt ruhiger als die Hüfte (Angulation): gegen die Kurvenlage zurück
+    let roll = steer * 0.08 + d.roll + (board ? 0 : steer * Math.min(1, speed / 15) * 0.12) - gl * 0.45;
     if (board) {
       lean = 0.12 + crouch * 0.25 + steer * 0.22 + p.tuck * 0.35 + (p.flipTuck || 0) * 0.35 + d.pitch * 0.6;
       twist = -STANCE * 0.22 - steer * 0.12;
-      roll = d.roll * 0.6;
+      roll = d.roll * 0.6 - gl * 0.3;
     }
     // ruhiges Atmen im Stand
     if (speed < 0.5) lean += Math.sin(t * 1.6) * 0.015;

@@ -258,6 +258,14 @@ class Game {
     store.set('name', this.playerName);
   }
 
+  // Boost-Anzeige und Touch-Knopf nur, wenn der Arcade-Boost eingeschaltet ist
+  applyBoostUi() {
+    const on = !!this.settings.boost;
+    const a = document.getElementById('hudBoostWrap'), b = document.getElementById('btnBoost');
+    if (a) a.style.display = on ? '' : 'none';
+    if (b) b.style.display = on ? '' : 'none';
+  }
+
   updateSettings(patch, live = false) {
     const before = { ...this.settings };
     Object.assign(this.settings, patch);
@@ -268,6 +276,7 @@ class Game {
       this.applyCamDistance();
     }
     if (patch.resolution !== undefined) this.resize();
+    this.applyBoostUi();
     const rebuild = (patch.quality && patch.quality !== before.quality) || (patch.snowfall !== undefined && patch.snowfall !== before.snowfall);
     if (rebuild && !live) {
       const back = this.ui.current;
@@ -325,6 +334,8 @@ class Game {
       maxProgress: 0, cheated: this.cheatsActive(),
       dist: 0, vert: 0, jumps: 0, lastY: null,
     };
+    this.applyBoostUi();
+    this.skier.assist = (this.settings.steerAssist ?? 35) / 100;
     const ht = document.getElementById('hudTrack');
     if (ht) ht.style.visibility = m === 'endless' ? 'hidden' : '';
     this.avalanche.group.visible = m === 'avalanche';
@@ -666,6 +677,8 @@ class Game {
   updateBoost(dt, c) {
     const r = this.race;
     const sk = this.skier;
+    sk.assist = (this.settings.steerAssist ?? 35) / 100;
+    if (!this.settings.boost) { sk.boosting = false; return; }
     const can = sk.state === 'ride' && r.boost > 0.01;
     const was = sk.boosting;
     sk.boosting = !!(c.boost && can);

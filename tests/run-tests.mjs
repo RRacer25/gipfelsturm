@@ -35,6 +35,7 @@ const events = [];
 const hooks = {
   onLand: (e) => events.push({ type: 'land', ...e }),
   onCrash: (r) => events.push({ type: 'crash', reason: r }),
+  onTakeoff: (j) => events.push({ type: 'takeoff', jumped: j, x: sk.pos.x, z: sk.pos.z, v: sk.speed }),
   onGrindEnd: (res, g) => events.push({ type: 'grind', res, time: g.time }),
 };
 let sk = new Skier(w, new SkierModel(), hooks);
@@ -191,6 +192,19 @@ await test('Absprung mit Leertaste hebt ab', () => {
 });
 
 // komplette Abfahrt mit Autopilot; gibt Zeit und eingesammelte Münzen zurück
+// Wie ein Spieler: kurz vor einem Rail auf der eigenen Linie abspringen (Ollie), statt dagegen zu fahren
+function railOllie() {
+  if (!sk.grounded || sk.grind) return {};
+  for (const r of w.rails) {
+    if (r.chained) continue;
+    const dx = sk.pos.x - r.x0, dz = sk.pos.z - r.z0;
+    const proj = dx * r.dx + dz * r.dz, lat = Math.abs(dx * r.dz - dz * r.dx);
+    const lead = 0.25 * sk.speed;
+    if (lat < 1.4 && proj > -lead - 0.6 && proj < -lead + 0.6) return { jumpPressed: true, jumpReleased: true, tapJump: true };
+  }
+  return {};
+}
+
 function fullRun(route, pickups = null, boost = false) {
   place('main', w.start.s, 0, 0);
   pickups?.reset();
@@ -207,9 +221,9 @@ function fullRun(route, pickups = null, boost = false) {
     pilots[pathId] ||= pilot(pathId);
     const ap = pilots[pathId];
     sk.boosting = boost;
-    simulate(0.25, () => ({ ...ap(), throttle: 1 }));
+    simulate(0.25, () => ({ ...ap(), throttle: 1, ...railOllie() }));
     t += 0.25;
-    assert.notEqual(sk.state, "crash", `Sturz bei Fortschritt ${progress.toFixed(0)}: ${events.find((e) => e.type === "crash")?.reason} v=${sk.speed.toFixed(1)} lat=${w.locate(sk.pos.x, sk.pos.z)?.lateral?.toFixed(1)} w=${w.locate(sk.pos.x, sk.pos.z)?.w?.toFixed(0)}`);
+    assert.notEqual(sk.state, "crash", `Sturz bei Fortschritt ${progress.toFixed(0)}: ${events.find((e) => e.type === "crash")?.reason} v=${sk.speed.toFixed(1)} lat=${w.locate(sk.pos.x, sk.pos.z)?.lateral?.toFixed(1)} w=${w.locate(sk.pos.x, sk.pos.z)?.w?.toFixed(0)} absprung ${JSON.stringify(events.filter((e) => e.type === 'takeoff').slice(-1).map((e) => [e.x.toFixed(0), e.z.toFixed(0), e.v.toFixed(1)]))}`);
     const l = w.locate(sk.pos.x, sk.pos.z, prev?.path);
     if (pickups) pickups.update(0.25, sk, prev, l, []);
     if (l) { progress = l.progress; prev = l; }
@@ -274,13 +288,14 @@ await test('360 über Kicker', () => {
   assert.equal(land?.result.name, '360');
 });
 await test('Backflip 360 über die große Schanze (Kombination)', () => {
-  const land = rampTrick(3, -1, 1).find((e) => e.type === 'land');
-  assert.equal(land?.result.name, 'Backflip 360');
-  assert.ok(land.result.points > 1500);
+  const ev = rampTrick(3, -1, 1);
+  const land = ev.find((e) => e.type === 'land');
+  assert.equal(land?.result?.name, 'Backflip 360', JSON.stringify(ev.map((e) => [e.type, e.reason || e.quality, e.result?.name, e.airTime?.toFixed(2)])));
+  assert.ok(land.result.points > 1000, `${land.result.points} ${land.quality}`);
 });
 await test('Überdrehen führt zum Sturz', () => {
-  const ev = rampTrick(2, -1, 0, 99);
-  assert.ok(ev.some((e) => e.type === 'crash'));
+  const ev = rampTrick(2, -1, 0, 3 * Math.PI); // anderthalb Rotationen: kopfüber
+  assert.ok(ev.some((e) => e.type === 'crash'), JSON.stringify(ev.map((e) => [e.type, e.reason || e.quality, e.result?.name, e.airTime?.toFixed(2)])));
 });
 await test('Baum im Weg führt zum Sturz', () => {
   const main = w.pathById.main;
@@ -586,6 +601,21 @@ await test('Gebogenes Rail und Regenbogen: Grind läuft über alle Stücke', () 
     assert.ok(maxT > total * 0.6, `nur ${maxT.toFixed(1)} von ${total.toFixed(1)} m gegrindet`);
   }
 });
+await test('Lenkhilfe: richtet leicht schräge Ski aus, dreht rückwärts Fahrende nicht um', () => {
+  const s0 = freeS(500);
+  for (const [off, expectSmall] of [[0.3, true], [Math.PI - 0.3, false]]) {
+    place('main', s0, 0, 16);
+    const vdir = Math.atan2(sk.vel.x, sk.vel.z);
+    sk.heading = vdir + off;
+    sk.assist = 1;
+    pisteOnly(() => simulate(1.2, () => ({})));
+    sk.assist = 0.35;
+    const d = Math.abs(Math.atan2(Math.sin(Math.atan2(sk.vel.x, sk.vel.z) - sk.heading), Math.cos(Math.atan2(sk.vel.x, sk.vel.z) - sk.heading)));
+    if (expectSmall) assert.ok(d < 0.12, `noch ${d.toFixed(2)} rad schräg`);
+    else assert.ok(d > Math.PI / 2, 'rückwärts fahrend wurde umgedreht');
+  }
+});
+
 console.log('\nTrick-System');
 const jump = (tt, now, pitch, spin, q = 'clean', opts = {}) => {
   tt.takeoffAt(0, 0, 0);

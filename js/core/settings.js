@@ -42,6 +42,8 @@ export function defaultSettings() {
     menuMusic: true,
     speedFx: true,
     ghost: true,
+    steerAssist: 35, // Lenkhilfe 0–100 %
+    boost: false, // Shift-Boost (Arcade); aus = nur echte Physik
   };
 }
 
