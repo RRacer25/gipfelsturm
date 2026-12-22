@@ -2,6 +2,7 @@
 
 import * as THREE from 'three';
 import { World } from './world/world.js';
+import { EndlessWorld, EndlessView } from './world/endless.js';
 import { TerrainRenderer } from './world/terrain.js';
 import { Scenery } from './world/scenery.js';
 import { SkierModel, DEFAULT_LOOK } from './player/skier-model.js';
@@ -136,7 +137,7 @@ class Game {
     this.ui.show('loading');
     this.ui.setHud(false);
     this.trackDef = def;
-    this.world = new World(def);
+    this.world = def.endless ? new EndlessWorld(def) : new World(def);
     await this.world.build((p, text) => this.ui.progress(p * 0.8, text));
     await this.buildView();
     this.mode = 'menu';
@@ -149,13 +150,19 @@ class Game {
     this.quality = q;
     const scene = new THREE.Scene();
     this.scene = scene;
-    this.terrain = new TerrainRenderer(this.world, scene, q);
-    // Kollisionen neu aufbauen (Bäume hängen von der Grafikstufe ab)
-    this.world.colliders.map.clear();
-    this.world.colliders.list.length = 0;
-    this.reAddObstacles();
-    this.scenery = new Scenery(this.world, scene, q);
-    this.scenery.build();
+    if (this.world.endless) {
+      // Endless: Kacheln werden beim Fahren erzeugt und wieder abgebaut
+      this.terrain = new EndlessView(this.world, scene, q);
+      this.scenery = this.terrain.scenery;
+    } else {
+      this.terrain = new TerrainRenderer(this.world, scene, q);
+      // Kollisionen neu aufbauen (Bäume hängen von der Grafikstufe ab)
+      this.world.colliders.map.clear();
+      this.world.colliders.list.length = 0;
+      this.reAddObstacles();
+      this.scenery = new Scenery(this.world, scene, q);
+      this.scenery.build();
+    }
     this.ui.progress(0.9, 'Fahrer macht sich bereit');
     await frame();
     this.model = new SkierModel(this.look);
@@ -180,7 +187,7 @@ class Game {
     this.menuCam = new MenuCamera(this.camera, this.world);
     this.showcase = new ShowcaseCamera(this.camera);
     this.placeAtStart();
-    this.camera.far = q.viewDist * 1.05 + 5000;
+    this.camera.far = (this.world.endless ? this.terrain.R : q.viewDist) * 1.05 + 5000;
     this.camera.updateProjectionMatrix();
     this.resize();
     this.renderer.shadowMap.enabled = q.shadows;
@@ -192,7 +199,7 @@ class Game {
       n++;
       if (n % 4 === 0) { this.ui.progress(0.9 + Math.min(0.08, n * 0.002), 'Gelände wird gerendert'); await frame(); }
     }
-    this.ui.buildProgress(this.world.checkpoints, this.world.finish.progress);
+    this.ui.buildProgress(this.world.checkpoints, this.world.endless ? 1 : this.world.finish.progress);
     this.renderer.compile(scene, this.camera);
     this.ui.progress(1, 'Fertig');
     await frame();
@@ -291,6 +298,8 @@ class Game {
   // ---------- Fahrt ----------
   startRun(mode = this.modeId) {
     this.modeId = MODES[mode] ? mode : 'race';
+    if (this.trackDef.endless) this.modeId = 'endless';
+    else if (this.modeId === 'endless') this.modeId = 'race';
     store.set('mode', this.modeId);
     this.audio.unlock();
     this.audio.setMusic(false);
@@ -311,7 +320,10 @@ class Game {
       countdown: 3.2, lastLoc: null, offTimer: 0, crashTimer: 0, finished: false,
       boost: 0.35, near: new Map(), nearCool: 0, timeLeft: m === 'tricks' ? 90 : 0, bonusTime: 0, gates: 0,
       maxProgress: 0, cheated: this.cheatsActive(),
+      dist: 0, vert: 0, jumps: 0, lastY: null,
     };
+    const ht = document.getElementById('hudTrack');
+    if (ht) ht.style.visibility = m === 'endless' ? 'hidden' : '';
     this.avalanche.group.visible = m === 'avalanche';
     this.avalanche.reset(this.world.start.progress);
     this.recorder.reset();
@@ -344,10 +356,17 @@ class Game {
       if (this.mode === 'paused') this.action('resume');
       if (this.mode === 'play') {
         if (this.race.mode === 'avalanche') { if (this.skier.state === 'crash') this.respawnHere(); }
+        else if (this.race.mode === 'endless') this.respawnEndless();
         else this.respawn();
       }
     } else if (a === 'restart') {
       this.startRun();
+    } else if (a === 'quit' && this.race?.mode === 'endless' && !this.race.finished && this.mode !== 'finished') {
+      // Endless hat kein Ziel: Beenden zeigt die Auswertung der Fahrt
+      this.ui.show(null);
+      this.ui.setHud(true, false);
+      this.mode = 'play';
+      this.finishRun('end');
     } else if (a === 'quit') {
       this.race = null;
       this.avalanche.group.visible = false;
@@ -374,6 +393,21 @@ class Game {
     r.near.clear();
     this.chase.snap(this.skier);
     this.spray.clear();
+    this.ui.hideToast();
+    this.ui.clearTrick();
+  }
+
+  // Endless: an einer freien Stelle in der Nähe wieder aufstehen
+  respawnEndless() {
+    const r = this.race;
+    const sk = this.skier;
+    const p = this.world.safeSpot(sk.pos.x, sk.pos.z);
+    sk.placeAt(p.x, p.z, p.heading, 5);
+    sk.state = 'ride';
+    sk.tricks.combo = 0;
+    r.crashTimer = 0;
+    r.lastY = sk.pos.y;
+    this.chase.snap(sk);
     this.ui.hideToast();
     this.ui.clearTrick();
   }
@@ -421,6 +455,7 @@ class Game {
           const label = [result.name, ...result.labels.filter((l) => l !== result.name)].join(' · ');
           this.ui.trick(label, sub, 'good');
           if (result.points >= 300) this.audio.trick(result.points);
+          if (!small && (quality === 'perfect' || quality === 'clean')) this.race.jumps++;
           if (!this.race.bestTrick || result.points > this.race.bestTrick.points) this.race.bestTrick = { name: result.name, points: result.points };
           this.addBoost(Math.min(0.5, result.points / 2500));
         }
@@ -555,6 +590,8 @@ class Game {
         const tl = Math.max(0, r.timeLeft);
         modeText = `${Math.floor(tl / 60)}:${String(Math.floor(tl % 60)).padStart(2, '0')}<small>TRICK-ATTACKE</small>`;
         modeWarn = tl < 10;
+      } else if (r.mode === 'endless') {
+        modeText = `${(r.dist / 1000).toFixed(2).replace('.', ',')} km · ${Math.round(r.vert)} Hm<small>ENDLESS FREERIDE · ${r.jumps} SPRÜNGE</small>`;
       } else if (r.mode === 'avalanche') {
         const gap = r.gap ?? 85;
         modeText = `${Math.max(0, Math.round(gap))} m<small>VORSPRUNG VOR DER LAWINE</small>`;
@@ -563,8 +600,8 @@ class Game {
       }
       this.ui.hud({
         time: Math.max(0, r.time - r.bonusTime),
-        cpText: r.cp ? `Checkpoint ${r.cp.index + 1}/${this.world.checkpoints.length}` : `Checkpoint 0/${this.world.checkpoints.length}`,
-        progress: loc ? loc.progress / total : 0,
+        cpText: r.mode === 'endless' ? 'Freie Fahrt' : r.cp ? `Checkpoint ${r.cp.index + 1}/${this.world.checkpoints.length}` : `Checkpoint 0/${this.world.checkpoints.length}`,
+        progress: r.mode === 'endless' ? 0 : loc ? loc.progress / total : 0,
         score: sk.tricks.score,
         combo: sk.tricks.combo > 1 ? sk.tricks.multiplier() : 0,
         speed: sk.state === 'crash' ? 0 : sk.speed,
@@ -687,6 +724,7 @@ class Game {
       r.gap = this.avalanche.update(this.cheats.freezeAva ? 0 : dt, prog, sk.pos);
       if (r.gap < 0.6) return this.caughtByAvalanche();
     }
+    if (r.mode === 'endless') return this.updateEndless(dt);
     if (sk.state === 'crash') {
       r.crashTimer += dt;
       if (r.mode === 'avalanche') { if (r.crashTimer > 1.6) this.respawnHere(); }
@@ -743,6 +781,26 @@ class Game {
     }
   }
 
+  // Endless: Strecke, Höhenmeter, Sprünge zählen; kein Ziel, keine Grenzen
+  updateEndless(dt) {
+    const r = this.race;
+    const sk = this.skier;
+    if (sk.state === 'crash') {
+      r.crashTimer += dt;
+      if (r.crashTimer > 2.4) this.respawnEndless();
+      return;
+    }
+    r.dist += Math.hypot(sk.vel.x, sk.vel.z) * dt;
+    // Höhenmeter nur aus echtem Abfahren am Boden (Teleport/Wiederaufstehen zählt nicht)
+    if (sk.grounded) {
+      const dy = r.lastY == null ? 0 : r.lastY - sk.pos.y;
+      if (dy > 0 && dy < 4) r.vert += dy;
+      r.lastY = sk.pos.y;
+    }
+    r.lastLoc = this.world.locate(sk.pos.x, sk.pos.z);
+    this.updateNearMiss(dt);
+  }
+
   caughtByAvalanche() {
     const r = this.race;
     this.skier.doCrash('Von der Lawine erwischt', true, true);
@@ -770,6 +828,35 @@ class Game {
     const score = Math.round(sk.tricks.score);
     const coins = this.pickups.collectedValue;
     const name = this.playerName || 'Fahrer';
+    if (r.mode === 'endless') {
+      this.ui.countdown('FAHRT BEENDET');
+      const km = (r.dist / 1000).toFixed(2).replace('.', ',');
+      const stats = [['Zeit', fmtTime(r.time)], ['Strecke', `${km} km`], ['Höhenmeter', `${Math.round(r.vert).toLocaleString('de-DE')} m`],
+        ['Höchsttempo', `${Math.round(r.maxSpeed * 3.6)} km/h`], ['Trickpunkte', score.toLocaleString('de-DE')], ['Gelungene Sprünge', String(r.jumps)]];
+      let ev = { newStars: [], medal: null, newMedal: false, earned: 0, breakdown: [], stars: this.progress.stars(track.id) };
+      let bestLine = 'Mit Admin-Werkzeugen gefahren – nicht gewertet.';
+      if (!r.cheated) {
+        ev = this.progress.evaluate(track, { mode: 'endless', finished: false, crashes: r.crashes, bestTrick: r.bestTrick?.points || 0, coins: 0, score, grindTime: sk.tricks.grindTime || 0 });
+        const pb = this.progress.setModeBest(track.id, 'endless', Math.round(r.dist), true);
+        bestLine = pb.better && pb.prev != null ? `Neue Bestweite! Bisher ${(pb.prev / 1000).toFixed(2).replace('.', ',')} km` : pb.prev != null ? `Bestweite ${(Math.max(pb.prev, r.dist) / 1000).toFixed(2).replace('.', ',')} km` : 'Erste Fahrt gespeichert';
+        if (ev.newStars.length) setTimeout(() => this.audio.medal(), 900);
+      }
+      const res = {
+        track: track.name, mode: 'endless', title: r.cheated ? 'Admin-Fahrt' : 'Freeride beendet', bestLine,
+        trickLine: r.bestTrick ? `Bester Trick: ${r.bestTrick.name} (${r.bestTrick.points.toLocaleString('de-DE')} Punkte)` : '', nextMedal: '',
+        stats, eval: ev,
+      };
+      setTimeout(() => {
+        if (this.mode !== 'finished') return;
+        this.ui.countdown('');
+        this.ui.setHud(false);
+        this.audio.silenceRide();
+        this.ui.showFinish(res);
+        const o = document.getElementById('finOnline');
+        if (o) o.textContent = '';
+      }, 1600);
+      return;
+    }
     if (r.cheated) {
       // Admin-Fahrt: nichts speichern, nichts in Bestenlisten
       const res = {

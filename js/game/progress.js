@@ -11,6 +11,7 @@ export const STAR_BONUS = 30;
 export const MODES = {
   race: { id: 'race', name: 'Zeitrennen', short: 'Rennen', desc: 'Gegen die Uhr und deinen Geist. Goldene Tore ziehen 2 Sekunden ab. Medaillen für schnelle Zeiten.' },
   tricks: { id: 'tricks', name: 'Trick-Attacke', short: 'Tricks', desc: '90 Sekunden, so viele Punkte wie möglich. Goldene Tore geben 5 Sekunden extra.' },
+  endless: { id: 'endless', name: 'Freie Fahrt', short: 'Endlos', desc: 'Kein Ziel, keine Grenzen: fahr, so weit du willst. Esc beendet die Fahrt und zeigt deine Statistik.', endless: true },
   avalanche: { id: 'avalanche', name: 'Lawinen-Flucht', short: 'Lawine', desc: 'Eine Lawine rollt hinter dir her. Erreiche das Ziel, bevor sie dich einholt. Goldene Tore werfen sie zurück.' },
 };
 

@@ -40,7 +40,7 @@ export const badge = (on) => (on ? '<span class="vbadge" title="Verifiziert" ari
 export const ROLE_LABEL = { owner: 'Owner', mod: 'Moderator', player: 'Spieler' };
 const coin = (n) => `<span class="coin-ico"></span>${Math.round(n).toLocaleString('de-DE')}`;
 const starsHtml = (have, n) => `<span class="stars-inline">${Array.from({ length: n }, (_, i) => (have[i] ? '★' : '<i>★</i>')).join('')}</span>`;
-const MODE_ICON = { race: '⏱', tricks: '🤸', avalanche: '🏔' };
+const MODE_ICON = { race: '⏱', tricks: '🤸', avalanche: '🏔', endless: '∞' };
 const BOARD_KEY = (trackId, mode) => (mode === 'race' ? trackId : `${trackId}:${mode}`);
 export { BOARD_KEY };
 
@@ -153,7 +153,7 @@ export class UI {
       <h3>${esc(t.name)}</h3>
       <p>${esc(t.description)}</p>
       <div class="stats">
-        <div><small>Länge</small><b>${(this.game.world.pathById.main.length / 1000).toFixed(1).replace('.', ',')} km</b></div>
+        <div><small>Länge</small><b>${this.game.world.endless ? '∞' : (this.game.world.pathById.main.length / 1000).toFixed(1).replace('.', ',') + ' km'}</b></div>
         <div><small>Bestzeit</small><b>${best ? fmtTime(best.time) : '–'}</b></div>
         <div><small>Sterne</small><b>${starsHtml(this.game.progress.stars(t.id), (t.challenges || []).length)}</b></div>
       </div>`;
@@ -185,12 +185,17 @@ export class UI {
       race: `<div class="best">${medal ? `<span class="medal-dot ${medal}"></span>${MEDAL_LABEL[medal]} · ` : ''}Bestzeit ${best ? fmtTime(best.time) : '–'}</div>
         ${m ? `<div class="medals"><span><span class="medal-dot gold"></span>${fmtTime(m.gold)}</span><span><span class="medal-dot silver"></span>${fmtTime(m.silver)}</span><span><span class="medal-dot bronze"></span>${fmtTime(m.bronze)}</span></div>` : ''}`,
       tricks: `<div class="best">Rekord ${pr.modeBest(t.id, 'tricks') != null ? pr.modeBest(t.id, 'tricks').toLocaleString('de-DE') + ' Punkte' : '–'}</div>`,
+      endless: (() => {
+        const b = pr.modeBest(t.id, 'endless');
+        return `<div class="best">${b == null ? 'Noch nicht gefahren' : `Bestweite ${(b / 1000).toFixed(2).replace('.', ',')} km`}</div>`;
+      })(),
       avalanche: (() => {
         const b = pr.modeBest(t.id, 'avalanche');
         return `<div class="best">${b == null ? 'Noch nicht versucht' : b >= 1 ? 'Entkommen!' : `Bestweite ${Math.round(b * 100)} % der Strecke`}</div>`;
       })(),
     };
     $('#modeList').innerHTML = Object.values(MODES)
+      .filter((md) => !!md.endless === !!t.endless)
       .map((md) => `<button class="mode-card" data-mode="${md.id}"><span class="ico">${MODE_ICON[md.id]}</span><h4>${md.name}</h4><p>${md.desc}</p>${info[md.id]}</button>`)
       .join('');
     const have = pr.stars(t.id);

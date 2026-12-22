@@ -204,7 +204,7 @@ export class TerrainRenderer {
   }
 }
 
-function makeSnowMaterial() {
+export function makeSnowMaterial() {
   const mat = new THREE.MeshLambertMaterial({ vertexColors: true });
   mat.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader

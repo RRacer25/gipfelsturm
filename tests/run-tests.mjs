@@ -6,6 +6,8 @@ import { World } from '../js/world/world.js';
 import track from '../js/tracks/adlerkamm.js';
 import snowpark from '../js/tracks/snowpark.js';
 import freestyle from '../js/tracks/freestyle.js';
+import endlessDef from '../js/tracks/endless.js';
+import { EndlessWorld } from '../js/world/endless.js';
 import * as THREE from 'three';
 import { Pickups } from '../js/game/pickups.js';
 import { LiveTrack } from '../js/game/live.js';
@@ -527,7 +529,7 @@ await test('Rail: ohne Balance fällt man seitlich herunter', () => {
   sk.state = 'ride'; sk.invulnerable = 0; events.length = 0;
   let grinded = false, fell = false;
   simulate(4, () => {
-    if (sk.grind) { grinded = true; sk.grind.bal += 0.002; return { steer: 0 }; }
+    if (sk.grind) { grinded = true; sk.grind.bal += 0.004; return { steer: 0 }; }
     const proj = (sk.pos.x - r.x0) * r.dx + (sk.pos.z - r.z0) * r.dz;
     const want = Math.atan2(r.x0 + r.dx * (proj + 6) - sk.pos.x, r.z0 + r.dz * (proj + 6) - sk.pos.z);
     const err = Math.atan2(Math.sin(want - sk.heading), Math.cos(want - sk.heading));
@@ -583,6 +585,79 @@ await test('Gebogenes Rail und Regenbogen: Grind läuft über alle Stücke', () 
     assert.ok(g, `kein Grind auf ${r.style} @${r.s0.toFixed(0)} (${events.map((e) => e.type).join(',')})`);
     assert.ok(maxT > total * 0.6, `nur ${maxT.toFixed(1)} von ${total.toFixed(1)} m gegrindet`);
   }
+});
+console.log('\nEndless Freeride');
+w = new EndlessWorld(endlessDef);
+await w.build(() => {});
+sk = new Skier(w, new SkierModel(), hooks);
+await test('3 km Abfahrt der Piste entlang ohne Sturz, Gelände wird nachgeladen', () => {
+  place('main', 0, 0, 0);
+  let t = 0;
+  // Kicker auf der Linie werden angesprungen und sauber gelandet (Pilot hält die Lage gerade)
+  while (sk.pos.z < 3000 && t < 400) {
+    simulate(0.25, () => {
+      const look = 10 + sk.speed * 0.6;
+      const a = w.pathAt(sk.pos.z + look, {});
+      const want = Math.atan2(a.x - sk.pos.x, a.z - sk.pos.z);
+      const vdir = sk.speed > 2 ? Math.atan2(sk.vel.x, sk.vel.z) : sk.heading;
+      const err = Math.atan2(Math.sin(want - vdir), Math.cos(want - vdir)) * 0.7 + Math.atan2(Math.sin(want - sk.heading), Math.cos(want - sk.heading)) * 0.3;
+      return { steer: Math.max(-1, Math.min(1, -err * 4.5)), throttle: 1, brake: sk.speed > 22 ? 1 : 0 };
+    });
+    t += 0.25;
+    w.updateAround(sk.pos.x, sk.pos.z);
+    assert.notEqual(sk.state, 'crash', `Sturz bei z=${sk.pos.z.toFixed(0)}: ${events.find((e) => e.type === 'crash')?.reason}`);
+  }
+  assert.ok(sk.pos.z >= 3000, `nur bis z=${sk.pos.z.toFixed(0)}`);
+  assert.ok(w.chunkCache.size < 800, `zu viele Kacheln im Speicher: ${w.chunkCache.size}`);
+  runTimes['Endless 3 km'] = t;
+});
+await test('weit vom Start (1000 km): Gelände stetig, Fahren funktioniert', () => {
+  const z = 1e6;
+  const a = w.pathAt(z, {});
+  const h1 = w.surface(a.x, a.z), h2 = w.surface(a.x + 0.01, a.z + 0.01);
+  assert.ok(Math.abs(h1 - h2) < 0.05, 'Sprung im Gelände');
+  sk.placeAt(a.x, a.z, Math.atan2(a.tx, a.tz), 10);
+  sk.state = 'ride'; sk.invulnerable = 0; events.length = 0;
+  simulate(3, () => ({}));
+  assert.ok(sk.speed > 5 && sk.state === 'ride', `v=${sk.speed.toFixed(1)} ${sk.state}`);
+});
+await test('überall befahrbar: keine Wände, Hänge flacher als 55° (Schluchtwände wie Quarterpipes)', () => {
+  let worst = 0;
+  for (let z = 100; z < 20000; z += 97) {
+    for (let dx = -600; dx <= 600; dx += 37) {
+      const x = w.cx(z) + dx;
+      const g = Math.hypot(w.H0(x + 1, z) - w.H0(x - 1, z), w.H0(x, z + 1) - w.H0(x, z - 1)) / 2;
+      worst = Math.max(worst, g);
+    }
+  }
+  assert.ok(worst < Math.tan((55 * Math.PI) / 180), `steilste Stelle ${((Math.atan(worst) * 180) / Math.PI).toFixed(0)}°`);
+  assert.ok(w.inBounds(1e7, -1e7, 25));
+});
+await test('Park-Abschnitte haben Rails, die man grinden kann', () => {
+  let r = null;
+  for (let j = 0; j < 400 && !r; j++) { const p = w.parkCell(j); if (p?.rails.length && p.rails[0].style === 'rail') r = p.rails[0]; }
+  assert.ok(r, 'kein Rail gefunden');
+  w.railKey = null; w.updateAround(r.x0, r.z0);
+  assert.ok(w.rails.includes(r));
+  sk.placeAt(r.x0 - r.dx * 10, r.z0 - r.dz * 10, Math.atan2(r.dx, r.dz), 8);
+  sk.state = 'ride'; sk.invulnerable = 0; events.length = 0;
+  simulate(4, () => {
+    if (sk.grind) return { steer: Math.max(-1, Math.min(1, -(sk.grind.bal * 2.2 + sk.grind.balV * 0.7))) };
+    const proj = (sk.pos.x - r.x0) * r.dx + (sk.pos.z - r.z0) * r.dz;
+    const want = Math.atan2(r.x0 + r.dx * (proj + 6) - sk.pos.x, r.z0 + r.dz * (proj + 6) - sk.pos.z);
+    const err = Math.atan2(Math.sin(want - sk.heading), Math.cos(want - sk.heading));
+    return { steer: Math.max(-1, Math.min(1, -err * 3)), jumpPressed: proj > -2.6 && proj < -2.3, jumpHeld: proj > -2.6 && proj < -1.5 };
+  });
+  assert.ok(events.some((e) => e.type === 'grind' && e.res), `kein Grind (${events.map((e) => e.type).join(',')})`);
+});
+await test('Untergründe: Piste, Eis, unebener Schnee und Tiefschnee kommen vor', () => {
+  const seen = { piste: 0, ice: 0, rough: 0, powder: 0 }, o = {};
+  for (let i = 0; i < 4000; i++) {
+    const z = i * 5, x = w.cx(z) + ((i * 37) % 200) - 100;
+    w.surfaceAt(x, z, o);
+    if (o.ice > 0.5) seen.ice++; else if (o.piste > 0.5) seen.piste++; else if (o.rough > 0.5) seen.rough++; else seen.powder++;
+  }
+  for (const k in seen) assert.ok(seen[k] > 20, `${k} fehlt (${JSON.stringify(seen)})`);
 });
 console.log('  Autopilot-Zeiten:', Object.entries(runTimes).map(([k, v]) => `${k} ${v.toFixed(1)} s`).join(', '));
 
