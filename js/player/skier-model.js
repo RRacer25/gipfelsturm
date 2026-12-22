@@ -3,6 +3,7 @@
 
 import * as THREE from 'three';
 import { skinMaterial } from './skins.js';
+import { clothNormal, addWind } from './cloth.js';
 
 export const DEFAULT_LOOK = {
   jacket: '#e8352b',
@@ -40,6 +41,7 @@ export class SkierModel {
     this.dyn = { pitch: 0, pitchV: 0, roll: 0, rollV: 0 };
     this.plant = [0, 0];
     this.lastSteer = 0;
+    this.flutter = { x: 0, vx: 0 };
   }
 
   mat(key, opts = {}) {
@@ -61,8 +63,12 @@ export class SkierModel {
   setLook(look) {
     const before = this.look;
     this.look = { ...this.look, ...look };
-    for (const k of Object.keys(this.mats)) if (typeof this.look[k] === 'string' && this.look[k][0] === '#') this.mats[k].color.set(this.look[k]);
+    for (const [k, m] of Object.entries(this.mats)) {
+      const key = m.userData.key || k;
+      if (typeof this.look[key] === 'string' && this.look[key][0] === '#') m.color.set(this.look[key]);
+    }
     if (this.trimMat) this.trimMat.color.set(this.look.goggles);
+    this.updateShades();
     const gearChanged = before.equip !== this.look.equip || before.skiSkin !== this.look.skiSkin || before.boardSkin !== this.look.boardSkin
       || (before.skis !== this.look.skis && this.currentSkin() === 'std');
     if (gearChanged) {
@@ -72,16 +78,49 @@ export class SkierModel {
     }
   }
 
+  // abgesetzte Teile (Schulterpasse, Bündchen, Kniebesatz) in einem dunkleren Ton der Grundfarbe
+  updateShades() {
+    if (!this.shade) return;
+    const tone = (hex, k) => {
+      const c = new THREE.Color(hex);
+      const hsl = {};
+      c.getHSL(hsl);
+      return c.setHSL(hsl.h, hsl.s * 0.9, hsl.l > 0.6 ? hsl.l * 0.55 : hsl.l < 0.15 ? hsl.l + 0.12 : hsl.l * k);
+    };
+    this.shade.jacket.color.copy(tone(this.look.jacket, 0.55));
+    this.shade.pants.color.copy(tone(this.look.pants, 0.6));
+  }
+
   currentSkin() {
     return this.equip === 'board' ? this.look.boardSkin : this.look.skiSkin;
   }
 
   build() {
-    const jacket = this.mat('jacket', { rough: 0.55, env: 0.6 });
-    const pants = this.mat('pants', { rough: 0.85, env: 0.35 });
+    // Wind für den Stoff (wird in pose() gesetzt)
+    this.wind = { uWind: { value: 0 }, uTime: { value: 0 } };
+    const cloth = (m, kind, rep, loose, nscale = 0.8) => {
+      const n = clothNormal(kind);
+      if (n) {
+        m.normalMap = n.clone();
+        m.normalMap.needsUpdate = true;
+        m.normalMap.repeat.set(rep[0], rep[1]);
+        m.normalScale.set(nscale, nscale);
+      }
+      return addWind(m, this.wind, loose);
+    };
+    const jacket = cloth(this.mat('jacket', { rough: 0.5, env: 0.65 }), 'jacket', [3, 1], 1, 1.6);
+    const pants = cloth(this.mat('pants', { rough: 0.85, env: 0.35 }), 'pants', [2, 2], 1.2);
+    const jacketSoft = cloth(this.mat(null, { color: this.look.jacket, rough: 0.55, env: 0.5 }), 'pants', [2, 2], 1.6, 0.6);
+    this.mats.jacketSoft = jacketSoft;
+    jacketSoft.userData.key = 'jacket';
+    this.shade = {
+      jacket: cloth(this.plain('#000', 0.6, 0, 0.4), 'pants', [2, 2], 1.3, 0.6),
+      pants: cloth(this.plain('#000', 0.75, 0, 0.3), 'pants', [2, 2], 1, 0.6),
+    };
+    this.updateShades();
     const helmet = this.mat('helmet', { rough: 0.22, metal: 0.05, env: 1.0 });
     const goggles = this.mat('goggles', { rough: 0.04, metal: 0.85, env: 1.6 });
-    const gloves = this.mat('gloves', { rough: 0.75 });
+    const gloves = cloth(this.mat('gloves', { rough: 0.75 }), 'gloves', [1, 1], 0.3, 0.7);
     this.trimMat = this.plain(this.look.goggles, 0.35, 0.2, 0.8); // Reflexstreifen in Brillenfarbe
     const skin = this.plain('#e2b393', 0.75, 0, 0.2);
     const dark = this.plain('#14171c', 0.6, 0, 0.3);
@@ -110,15 +149,15 @@ export class SkierModel {
     for (const side of [1, -1]) {
       const thigh = new THREE.Group();
       thigh.rotation.order = 'ZXY';
-      const tm = cast(new THREE.Mesh(new THREE.CylinderGeometry(0.098, 0.082, THIGH, 12), pants));
+      const tm = cast(new THREE.Mesh(new THREE.CylinderGeometry(0.098, 0.082, THIGH, 12, 4), pants));
       tm.position.y = -THIGH / 2;
       thigh.add(tm);
-      const knee = cast(new THREE.Mesh(new THREE.SphereGeometry(0.083, 12, 10), pants));
+      const knee = cast(new THREE.Mesh(new THREE.SphereGeometry(0.085, 12, 10), this.shade.pants));
       knee.position.y = -THIGH;
       thigh.add(knee);
       const shin = new THREE.Group();
       shin.position.y = -THIGH;
-      const sm = cast(new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.075, SHIN - 0.08, 12), pants));
+      const sm = cast(new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.075, SHIN - 0.08, 12, 4), pants));
       sm.position.y = -SHIN / 2 + 0.02;
       shin.add(sm);
       // Hosenschlag über dem Schuh
@@ -142,6 +181,37 @@ export class SkierModel {
     const hem = cast(new THREE.Mesh(new THREE.CylinderGeometry(0.155, 0.168, 0.09, 18, 1, true), jacket));
     hem.scale.set(1.08, 1, 0.78);
     this.torso.add(hem);
+    // Schulterpasse in dunklerem Ton
+    const yokeProf = [[0.186, 0.4], [0.192, 0.43], [0.17, 0.5], [0.105, 0.556], [0.0, 0.565]].map(([r, y]) => new THREE.Vector2(r, y));
+    const yoke = cast(new THREE.Mesh(new THREE.LatheGeometry(yokeProf, 18), this.shade.jacket));
+    yoke.scale.set(1.09, 1, 0.75);
+    this.torso.add(yoke);
+    // lose Teile, die im Wind flattern
+    this.flaps = [];
+    // verlängerter Rücken der Jacke (Schneefang), hängt am Saum
+    const backFlap = new THREE.Group();
+    backFlap.position.set(0, 0.0, 0);
+    const bfGeo = new THREE.CylinderGeometry(0.168, 0.176, 0.13, 14, 3, true, Math.PI - 1.0, 2.0);
+    bfGeo.translate(0, -0.065, 0);
+    const bf = cast(new THREE.Mesh(bfGeo, jacketSoft));
+    bf.scale.set(1.08, 1, 0.8);
+    backFlap.add(bf);
+    this.torso.add(backFlap);
+    this.flaps.push({ obj: backFlap, kind: 'hem' });
+    // Kordeln der Kapuze vorne am Kragen
+    const cordM = this.plain('#e9edf2', 0.7);
+    for (const sx of [1, -1]) {
+      const cord = new THREE.Group();
+      cord.position.set(sx * 0.035, 0.53, 0.118);
+      const line = new THREE.Mesh(new THREE.CylinderGeometry(0.004, 0.004, 0.12, 4), cordM);
+      line.position.y = -0.06;
+      cord.add(line);
+      const tip = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.022, 6), dark);
+      tip.position.y = -0.125;
+      cord.add(tip);
+      this.torso.add(cord);
+      this.flaps.push({ obj: cord, kind: 'cord', side: sx });
+    }
     // Reißverschluss und Reflexstreifen
     const zip = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.5, 0.01), dark);
     zip.position.set(0, 0.27, 0.138);
@@ -173,6 +243,16 @@ export class SkierModel {
       const st = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.34, 0.012), strapM);
       st.position.set(s * 0.1, 0.0, 0.17);
       this.pack.add(st);
+    }
+    // lose Gurtenden unten am Rucksack
+    for (const sx of [1, -1]) {
+      const tail = new THREE.Group();
+      tail.position.set(sx * 0.1, -0.14, 0.17);
+      const strip = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.12, 0.006), strapM);
+      strip.position.y = -0.06;
+      tail.add(strip);
+      this.pack.add(tail);
+      this.flaps.push({ obj: tail, kind: 'strap', side: sx });
     }
     this.pack.position.set(0, 0.3, -0.155);
     this.torso.add(this.pack);
@@ -227,22 +307,25 @@ export class SkierModel {
       const shoulder = new THREE.Group();
       shoulder.position.set(side * 0.205, 0.47, 0);
       this.torso.add(shoulder);
-      const sh = cast(new THREE.Mesh(new THREE.SphereGeometry(0.075, 12, 10), jacket));
+      const sh = cast(new THREE.Mesh(new THREE.SphereGeometry(0.077, 12, 10), this.shade.jacket));
       shoulder.add(sh);
-      const um = cast(new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.058, 0.27, 10), jacket));
+      const um = cast(new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.06, 0.27, 12, 3), jacketSoft));
       um.position.y = -0.15;
       shoulder.add(um);
       const elbow = new THREE.Group();
       elbow.position.y = -0.29;
       shoulder.add(elbow);
-      const el = cast(new THREE.Mesh(new THREE.SphereGeometry(0.058, 10, 8), jacket));
+      const el = cast(new THREE.Mesh(new THREE.SphereGeometry(0.06, 10, 8), jacketSoft));
       elbow.add(el);
-      const fm = cast(new THREE.Mesh(new THREE.CylinderGeometry(0.056, 0.05, 0.23, 10), jacket));
+      const fm = cast(new THREE.Mesh(new THREE.CylinderGeometry(0.058, 0.054, 0.23, 12, 3), jacketSoft));
       fm.position.y = -0.12;
       elbow.add(fm);
-      const wrist = cast(new THREE.Mesh(new THREE.CylinderGeometry(0.056, 0.06, 0.05, 10), gloves));
-      wrist.position.y = -0.24;
+      const wrist = cast(new THREE.Mesh(new THREE.CylinderGeometry(0.058, 0.062, 0.045, 10), this.shade.jacket));
+      wrist.position.y = -0.225;
       elbow.add(wrist);
+      const gauntlet = cast(new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.066, 0.06, 10), gloves));
+      gauntlet.position.y = -0.255;
+      elbow.add(gauntlet);
       const hand = new THREE.Group();
       hand.position.y = -0.3;
       elbow.add(hand);
@@ -407,6 +490,32 @@ export class SkierModel {
     d.rollV += ((tr - d.roll) * 55 - d.rollV * 8) * dt;
     d.pitch += d.pitchV * dt;
     d.roll += d.rollV * dt;
+
+    // Fahrtwind: Stoff flattert, lose Teile wehen nach hinten
+    const windT = clamp((speed - 2) / 26, 0, 1) * (this.flail > 0 ? 0.4 : 1);
+    this.windAmt = (this.windAmt || 0) + (windT - (this.windAmt || 0)) * Math.min(1, dt * 3);
+    const wind = this.windAmt;
+    this.wind.uWind.value = wind;
+    this.wind.uTime.value = t;
+    // Pendel für lose Teile: reagiert auf Bremsen/Beschleunigen
+    const fl = this.flutter;
+    fl.vx += ((-(p.accF || 0) * 0.04 - fl.x) * 40 - fl.vx * 4) * dt;
+    fl.x += fl.vx * dt;
+    const fq = 9 + wind * 22;
+    for (const f of this.flaps) {
+      const n1 = Math.sin(t * fq + (f.side || 0) * 1.7), n2 = Math.sin(t * fq * 1.63 + 0.8 + (f.side || 0));
+      const shake = (n1 * 0.6 + n2 * 0.4) * (0.08 + wind * 0.5);
+      if (f.kind === 'hem') {
+        f.obj.rotation.x = clamp(wind * 0.55 + shake * 0.35 + fl.x * 0.5, 0, 0.9);
+      } else if (f.kind === 'cord') {
+        // Kordeln wehen seitlich und schlagen
+        f.obj.rotation.x = clamp(-0.15 + fl.x + wind * 0.25 + shake * 0.5, -0.9, 0.5);
+        f.obj.rotation.z = f.side * (wind * 0.6) + shake * 0.8;
+      } else {
+        f.obj.rotation.x = clamp(wind * 1.1 + shake * 0.6 + fl.x, -0.4, 1.5);
+        f.obj.rotation.z = shake * 0.5 * f.side;
+      }
+    }
 
     const crouch = clamp(p.crouch + p.tuck * 0.35 + (p.flipTuck || 0) * 0.55 + (board ? 0.24 : 0), 0, 1);
     // Becken
