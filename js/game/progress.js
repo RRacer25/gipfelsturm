@@ -81,6 +81,7 @@ export class Progress {
   // Skins für Ski und Snowboard: einmal gekauft, auf beiden nutzbar
   skinOwned(id) {
     const sk = skinById(id);
+    if (sk.sponsor) return !!this.owned[`skin:${id}`]; // Sponsor-Skins gibt es nur über Verträge
     if (sk.stars) return this.totalStars() >= sk.stars || !!this.owned[`skin:${id}`];
     return !sk.price || !!this.owned[`skin:${id}`];
   }
@@ -88,10 +89,16 @@ export class Progress {
   buySkin(id) {
     if (this.skinOwned(id)) return true;
     const sk = skinById(id);
-    if (sk.stars || this.coins < sk.price) return false;
+    if (sk.sponsor || sk.stars || this.coins < sk.price) return false;
     this.addCoins(-sk.price);
     store.set('owned', { ...this.owned, [`skin:${id}`]: true });
     return true;
+  }
+
+  // Skin schenken (z. B. vom Sponsor)
+  grantSkin(id) {
+    if (this.owned[`skin:${id}`]) return;
+    store.set('owned', { ...this.owned, [`skin:${id}`]: true });
   }
 
   medalFor(track, time) {

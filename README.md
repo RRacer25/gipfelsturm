@@ -151,3 +151,14 @@ Niedrig, Mittel, Hoch, Ultra steuern Pixeldichte, Schatten, Sichtweite, Detailst
 ## Test-Update „World, Speed & Gameplay Overhaul“ (in Arbeit, Testseite /test/)
 Erledigt: Tempo +20–25 % (kein künstlicher Boost, Shift-Boost nur noch per Einstellung), Lenkhilfe 0–100 % (Standard 35 %), tolerantere Landungen, glattere Pistenoberfläche (keine Treppen), Rails als Stange (seitlich abgelenkt statt Sturz), Bodenhaftung (Ski/Brett folgen dem Gelände, Körper legt sich über die Füße in die Kurve).
 Offen: Strecken-/Landschafts-Umbau, Kamera (dynamischer Abstand, Tempo-FOV), neue Figuren/Ausrüstung/Skins mit 3D-Vorschau, Grab-/Sturz-Animationen, seitliches Aufspringen auf Rails, Lawinentempo, Wind-/Rutsch-Sounds, Touch-Anpassung, iPad-Leistung.
+
+## Sponsoren
+
+Im Hauptmenü unter **Sponsoren** unterschreibst du einen Vertrag bei einer von sieben erfundenen Firmen (Snacks, Skigebiet, Energy-Drink, Snowboards, Outdoor-Bekleidung, Brillen, Ski-Schmiede). Bessere Sponsoren (Stufe 2 und 3) schalten sich mit Sternen und Medaillen frei.
+
+- Immer nur **ein Vertrag** gleichzeitig. Wechselst du, verfällt der offene Fortschritt beim alten Sponsor.
+- Beim Unterschreiben bekommst du das **Sponsor-Modell** (Ski und Snowboard mit Name und Logo auf Oberseite und Belag), im Inventar mit „Sponsor“ markiert.
+- Jeder Vertrag hat 2–3 Ziele (z. B. Medaillen, sturzfreie Fahrten, Höchsttempo, Trickpunkte, Strecke in der Freien Fahrt). Pro beendeter Fahrt (ab 15 s, in der Freien Fahrt zusätzlich ab 150 m) gibt es Handgeld, für alle Ziele eine Prämie und das exklusive **Pro-Modell**.
+- Du fährst „für die Firma“: Logo oben links im HUD, Werbebanner am Start, Sponsor-Block in der Zielanzeige.
+- Fahrten mit Admin-Werkzeugen zählen nicht. Der Sponsor-Stand (`sponsor`) gehört zum Spielstand und wird mit dem Konto synchronisiert.
+- Daten und Logos: `js/game/sponsors.js`, Bildschirm: `js/ui/sponsors-ui.js`, Banner: `js/game/sponsor-banner.js`.

@@ -6,6 +6,7 @@ import { account } from '../core/account.js';
 import { store as storeRef } from '../core/storage.js';
 import { SKINS, EQUIP, skinPreview, skinById } from '../player/skins.js';
 import { DEFAULT_LOOK } from '../player/skier-model.js';
+import { renderSponsors, updateHudSponsor, menuSponsorText, sponsorFinishHtml } from './sponsors-ui.js';
 
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -129,6 +130,7 @@ export class UI {
     if (id === 'tracks') this.renderTracks();
     if (id === 'rider') this.renderRider();
     if (id === 'inventory') this.renderInventory();
+    if (id === 'sponsors') renderSponsors(this);
     if (id === 'board') {
       for (const x of $('#boardTabs').children) x.classList.toggle('on', x.dataset.by === 'time');
       this.renderBoard('time');
@@ -142,6 +144,7 @@ export class UI {
     $('#hud').classList.toggle('show', on);
     $('#touch').classList.toggle('show', on && touch);
     $('#btnAdmin').hidden = !this.game.canAdmin();
+    if (on) updateHudSponsor(this.game);
   }
 
   progress(p, text) {
@@ -153,6 +156,7 @@ export class UI {
   renderMenu() {
     const t = this.game.trackDef;
     $('#menuPlaySub').textContent = t.name;
+    if ($('#menuSponsorSub')) $('#menuSponsorSub').textContent = menuSponsorText(this.game);
     const best = this.game.board.best(t.id);
     $('#menuTrack').innerHTML = `
       <span class="diff ${t.difficulty}">${DIFF_LABEL[t.difficulty]}</span>
@@ -267,7 +271,7 @@ export class UI {
     }
     $('#riderStyle').innerHTML = Object.entries(STYLE_OPTIONS)
       .map(([key, o]) => `<div class="field"><span>${o.label}</span><div class="seg style-seg n${o.items.length}">${o.items
-        .map(([v, l]) => `<button data-style="${key}" data-v="${v}" class="${(g.look[key] || DEFAULT_LOOK[key]) === v ? 'on' : ''}">${esc(l)}</button>`)
+        .map(([v, l]) => `<button data-style="${key}" data-v="${v}" class="${(g.look[key] || DEFAULT_LOOK[key]) === v ? 'on' : ''}">${o.swatch ? `<i class="dot" style="background:${v}"></i>` : ''}${esc(l)}</button>`)
         .join('')}</div></div>`)
       .join('');
     for (const b of document.querySelectorAll('[data-style]')) {
@@ -332,10 +336,11 @@ export class UI {
       const baseUrl = skinPreview(sk.id, equip, g.look.skis, 'base');
       const art = `<i style="background-image:url(${url})"></i><i class="base" style="background-image:url(${baseUrl})"></i>`;
       const price = owned ? `<span class="price have">${cur === sk.id ? 'Ausgerüstet' : 'Im Besitz'}</span>`
+        : sk.sponsor ? `<span class="price">${sk.exclusive ? 'Vertrag erfüllen' : 'Sponsor-Vertrag'}</span>`
         : sk.stars ? `<span class="price">★ ${sk.stars} Sterne</span>` : `<span class="price">${coin(sk.price)}</span>`;
       const cls = ['skin-card', cur === sk.id ? 'on' : '', owned ? '' : 'locked', sk.glow ? 'glow' : '', sk.holo ? 'holo' : '', sk.metal >= 0.9 || sk.id === 'ice' ? 'metal' : ''].join(' ');
       const fx = sk.glow ? 'LEUCHTET' : sk.holo ? 'HOLO' : sk.metal >= 0.9 ? 'CHROM' : '';
-      return `<button class="${cls}" data-skin="${sk.id}" title="${esc(sk.desc)}">${fx ? `<span class="tag fx">${fx}</span>` : ''}<div class="art ${equip}">${art}</div><b>${esc(sk.name)}</b>${price}</button>`;
+      return `<button class="${cls}" data-skin="${sk.id}" title="${esc(sk.desc)}">${sk.sponsor ? `<span class="tag sponsor">SPONSOR</span>` : ''}${fx ? `<span class="tag fx">${fx}</span>` : ''}<div class="art ${equip}">${art}</div><b>${esc(sk.name)}</b>${price}</button>`;
     }).join('');
     for (const b of document.querySelectorAll('[data-skin]')) {
       b.onclick = () => {
@@ -343,6 +348,7 @@ export class UI {
         const id = b.dataset.skin;
         const sk = skinById(id);
         if (!pr.skinOwned(id)) {
+          if (sk.sponsor) return this.invMsg(sk.exclusive ? `${sk.name}: erfülle den Sponsor-Vertrag, dann gehört es dir (Menü › Sponsoren).` : `${sk.name}: unterschreib den Sponsor-Vertrag (Menü › Sponsoren).`);
           if (sk.stars) return this.invMsg(`${sk.name} wird mit ${sk.stars} Sternen freigeschaltet (du hast ${pr.totalStars()}).`);
           if (!pr.buySkin(id)) return this.invMsg(`${sk.name} kostet ${sk.price} Münzen, du hast ${pr.coins}.`);
           g.audio.coin(true);
@@ -793,6 +799,8 @@ export class UI {
     $('#finStars').innerHTML = (t.challenges || [])
       .map((c, i) => `<div class="chal ${ev.stars[i] ? 'done' : ''} ${ev.newStars.includes(i) ? 'new' : ''}"><span class="st">★</span><span>${esc(c.label)}${ev.newStars.includes(i) ? ' – geschafft!' : ''}</span></div>`)
       .join('');
+    const fsp = $('#finSponsor');
+    if (fsp) { fsp.innerHTML = sponsorFinishHtml(r.sponsor); fsp.hidden = !r.sponsor; }
     $('#finOnline').textContent = account.current && account.online ? 'Online-Bestenliste wird aktualisiert …' : '';
     $('#finCoins').innerHTML = `<b>+${coin(ev.earned)}</b> &nbsp; ${ev.breakdown.map(([k, v]) => `${esc(k)} ${v}`).join(' · ') || 'Keine Münzen diesmal'} &nbsp;·&nbsp; Kasse: ${coin(this.game.progress.coins)}`;
     this.show('finish');

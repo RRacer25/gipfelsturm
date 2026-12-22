@@ -3,6 +3,7 @@
 // Ohne Browser (Tests) gibt es keine Texturen, nur die Grundfarbe.
 
 import * as THREE from 'three';
+import { SPONSOR_SKINS, paintSponsorGear } from '../game/sponsors.js';
 
 export const EQUIP = {
   ski: { id: 'ski', name: 'Ski', desc: 'Klassisch mit zwei Ski und Stöcken. Präzise Kurven, stabil bei hohem Tempo.' },
@@ -34,6 +35,9 @@ export const SKINS = [
   { id: 'gold', name: 'Gold-Chrom', desc: 'Polierter Goldspiegel', stars: 6, metal: 1, rough: 0.16, side: '#d4af37', pole: '#d4af37', bind: '#d4af37' },
   { id: 'ice', name: 'Diamant-Eis', desc: 'Kristallklares Eis, funkelt', stars: 10, metal: 0.4, rough: 0.08, glow: 0.25, side: '#dff6ff', pole: '#9fdcff', bind: '#f4f6f8' },
 ];
+
+// Sponsor-Skins (Name und Logo der Firma, nur über Verträge): siehe js/game/sponsors.js
+SKINS.push(...SPONSOR_SKINS);
 
 export const skinById = (id) => SKINS.find((s) => s.id === id) || SKINS[0];
 
@@ -206,6 +210,8 @@ function bigText(g, w, h, str, fill, stroke, lw, y = h / 2, max = 0.8) {
 
 // Belag (Unterseite): eigenes Motiv je Skin auf gesintertem Belag, Stahlkanten an den Rändern
 function paintBase(id, ctx, w, h, base, kind) {
+  const spk = skinById(id);
+  if (spk.sponsor) return paintSponsorGear(ctx, w, h, spk, 'base', kind);
   const r = rng(id.length * 131 + id.charCodeAt(id.length - 1) * 17 + 7);
   const g = ctx;
   const board = kind === 'board';
@@ -333,6 +339,8 @@ function paintBase(id, ctx, w, h, base, kind) {
 
 // Malt das Muster. w x h: Breite quer, Höhe entlang des Geräts. glow: zweiter Durchgang nur für Leuchtteile.
 function paint(id, ctx, w, h, base, glow = false, kind = w > 80 ? 'board' : 'ski') {
+  const spk = skinById(id);
+  if (spk.sponsor) { if (!glow) paintSponsorGear(ctx, w, h, spk, 'top', kind); return; }
   const r = rng(id.length * 977 + id.charCodeAt(0) * 31);
   const g = ctx;
   const lin = (stops, x0 = 0, y0 = 0, x1 = 0, y1 = h) => {

@@ -807,6 +807,135 @@ await test('Untergründe: Piste, Eis, unebener Schnee und Tiefschnee kommen vor'
   }
   for (const k in seen) assert.ok(seen[k] > 20, `${k} fehlt (${JSON.stringify(seen)})`);
 });
+// ---------- Sponsoren ----------
+{
+  const { store: st } = await import('../js/core/storage.js');
+  const SP = await import('../js/game/sponsors.js');
+  const { SKINS, skinById } = await import('../js/player/skins.js');
+  const keep = st.snapshot();
+  const fresh = (extra = {}) => { st.replaceProfile({ coins: 0, ...extra }); const p = new Progress(); return { p, s: new SP.Sponsors(p) }; };
+  const run = (o = {}) => ({ cheated: false, mode: 'race', trackId: 'adlerkamm', finished: true, crashes: 0, bestTrick: 0, score: 0, coins: 0, medal: null, dist: 0, speed: 50, time: 60, escaped: false, equip: 'ski', ...o });
+
+  await test('Sponsoren: 5–7 Firmen mit Zielen, Stufen und je zwei Logo-Skins', () => {
+    assert.ok(SP.SPONSORS.length >= 5 && SP.SPONSORS.length <= 7);
+    const ids = new Set();
+    for (const sp of SP.SPONSORS) {
+      assert.ok(!ids.has(sp.id)); ids.add(sp.id);
+      assert.ok(sp.goals.length >= 2 && sp.goals.length <= 3, sp.id);
+      assert.ok([1, 2, 3].includes(sp.tier));
+      for (const g of sp.goals) assert.ok(SP.GOAL_TYPES[g.type], `${sp.id}: ${g.type}`);
+      for (const id of [SP.baseSkinId(sp.id), SP.proSkinId(sp.id)]) assert.equal(skinById(id).id, id, `Skin ${id} fehlt`);
+    }
+    assert.ok(new Set(SP.SPONSORS.map((s) => s.type)).size >= 5, 'zu wenig verschiedene Branchen');
+    assert.ok(SKINS.find((s) => s.id === 'std') && SKINS.find((s) => s.id === 'ice'), 'alte Skins müssen bleiben');
+  });
+
+  await test('Sponsoren: alter Spielstand ohne Sponsor-Daten lädt', () => {
+    const { s } = fresh({ owned: { 'skin:fade': true }, stars: { adlerkamm: [true] } });
+    assert.equal(s.active, null);
+    assert.deepEqual(s.state.prog, {});
+    assert.equal(s.recordRun(run()), null, 'ohne Vertrag passiert nichts');
+    assert.equal(SP.normalizeSponsorState('kaputt').active, null);
+    assert.equal(SP.normalizeSponsorState({ active: 'gibtsnicht' }).active, null);
+  });
+
+  await test('Sponsoren: Unterschreiben schaltet Grund-Skin frei, Sperren gelten', () => {
+    const { p, s } = fresh();
+    assert.equal(p.skinOwned('sp_knusper'), false);
+    assert.equal(p.buySkin('sp_knusper'), false, 'Sponsor-Skins kann man nicht kaufen');
+    assert.equal(s.sign('firnschmiede').ok, false, 'Stufe 3 ohne Sterne gesperrt');
+    assert.equal(s.sign('knusper').ok, true);
+    assert.equal(s.active.id, 'knusper');
+    assert.ok(p.skinOwned('sp_knusper'));
+    assert.equal(p.skinOwned('sp_knusper_pro'), false);
+    assert.equal(st.snapshot().sponsor.active, 'knusper', 'Sponsor-Daten gehören zum Spielstand (Cloud-Sync)');
+  });
+
+  await test('Sponsoren: Fortschritt zählt, Handgeld, Prämie und Pro-Skin', () => {
+    const { p, s } = fresh();
+    s.sign('knusper'); // 5 Fahrten, 60 Münzen
+    let res = s.recordRun(run({ coins: 25 }));
+    assert.equal(res.bonus, 3);
+    assert.equal(p.coins, 3);
+    assert.equal(s.goals(s.active)[0].have, 1);
+    assert.equal(s.goals(s.active)[1].have, 25);
+    res = s.recordRun(run({ time: 5, coins: 10 }));
+    assert.equal(res.bonus, 0, 'zu kurze Fahrt: kein Handgeld');
+    assert.equal(s.goals(s.active)[0].have, 1, 'zu kurze Fahrt zählt nicht als Fahrt');
+    res = s.recordRun(run({ coins: 30 }));
+    assert.deepEqual(res.newGoals, ['60 Münzen einsammeln']);
+    for (let i = 0; i < 2; i++) s.recordRun(run());
+    res = s.recordRun(run());
+    assert.equal(res.completed, true);
+    assert.equal(res.reward, 120);
+    assert.ok(p.skinOwned('sp_knusper_pro'));
+    assert.equal(p.coins, 5 * 3 + 120);
+    res = s.recordRun(run());
+    assert.equal(res.completed, false, 'Prämie nur einmal');
+    assert.equal(res.bonus, 3, 'Handgeld läuft weiter');
+  });
+
+  await test('Sponsoren: Freie Fahrt zählt erst ab Mindeststrecke (kein Stehen-und-Beenden)', () => {
+    const { p, s } = fresh();
+    s.sign('knusper');
+    let res = s.recordRun(run({ mode: 'endless', finished: false, coins: 0, dist: 20, time: 60 }));
+    assert.equal(res.bonus, 0, 'stehen bleiben bringt kein Handgeld');
+    assert.equal(s.goals(s.active)[0].have, 0);
+    res = s.recordRun(run({ mode: 'endless', finished: false, coins: 0, dist: SP.MIN_ENDLESS_DIST + 10, time: 20 }));
+    assert.equal(res.bonus, 3);
+    assert.equal(s.goals(s.active)[0].have, 1);
+    assert.equal(p.coins, 3);
+  });
+
+  await test('Sponsoren: Bestwert-Ziele, Medaillen und Strecken-Ziele', () => {
+    const { s } = fresh({ stars: { a: [1, 1, 1], b: [1, 1, 1], c: [1, 1, 1], d: [1, 1, 1], e: [1] }, medals: { a: 'gold', b: 'gold' } });
+    assert.equal(s.sign('gletscherauge').ok, true);
+    s.recordRun(run({ speed: 80 }));
+    s.recordRun(run({ speed: 104 }));
+    s.recordRun(run({ speed: 60 }));
+    assert.equal(s.goals(s.active)[1].have, 104, 'Tempo: bester Wert zählt');
+    s.recordRun(run({ medal: 'gold', trackId: 'adlerkamm' }));
+    assert.equal(s.goals(s.active)[0].done, false, 'Gold auf falscher Strecke zählt nicht');
+    s.recordRun(run({ medal: 'gold', trackId: 'sturmkessel' }));
+    assert.equal(s.goals(s.active)[0].done, true);
+    assert.equal(s.goals(s.active)[2].have, 5, 'sturzfreie Zielankünfte');
+    s.recordRun(run({ crashes: 2 }));
+    assert.equal(s.goals(s.active)[2].have, 5, 'mit Sturz zählt nicht');
+  });
+
+  await test('Sponsoren: Admin-Fahrten (Cheats) zählen nicht', () => {
+    const { p, s } = fresh();
+    s.sign('knusper');
+    assert.equal(s.recordRun(run({ cheated: true, coins: 500 })), null);
+    assert.equal(p.coins, 0);
+    assert.deepEqual(s.state.prog, {});
+    assert.equal(s.state.runs, 0);
+  });
+
+  await test('Sponsoren: Wechsel löscht offenen Fortschritt, Skins bleiben', () => {
+    const { p, s } = fresh({ stars: { a: [1, 1] } });
+    s.sign('knusper');
+    s.recordRun(run({ coins: 20 }));
+    const r = s.sign('glitzerkar');
+    assert.equal(r.ok, true);
+    assert.equal(r.lost, 'Knusperzacken');
+    assert.equal(s.active.id, 'glitzerkar');
+    s.sign('knusper');
+    assert.equal(s.goals(s.active)[1].have, 0, 'Fortschritt beim alten Sponsor ist weg');
+    assert.ok(p.skinOwned('sp_glitzerkar') && p.skinOwned('sp_knusper'));
+    s.leave();
+    assert.equal(s.active, null);
+  });
+
+  await test('Sponsoren: Ergebnis landet in der Münz-Aufstellung', () => {
+    const ev = { earned: 10, breakdown: [['Eingesammelt', 10]] };
+    SP.Sponsors.addToEval(ev, { name: 'Knusperzacken', bonus: 3, reward: 120 });
+    assert.equal(ev.earned, 133);
+    assert.equal(ev.breakdown.length, 3);
+  });
+  st.replaceProfile(keep);
+}
+
 console.log('  Autopilot-Zeiten:', Object.entries(runTimes).map(([k, v]) => `${k} ${v.toFixed(1)} s`).join(', '));
 
 console.log(`\n${passed} bestanden, ${failed} fehlgeschlagen\n`);
