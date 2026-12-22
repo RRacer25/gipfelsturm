@@ -214,9 +214,9 @@ export class UI {
           return `<button class="track-item ${t.id === g.trackDef.id ? 'sel' : ''}" data-track="${esc(t.id)}">
           <div class="art" ${t.timeOfDay === 'abend' ? 'style="background:linear-gradient(160deg,#f2a27a 0%,#ffd9bf 45%,#fff3e8 60%,#e9c6b5 100%)"' : ''}>${trackArt(t)}</div>
           <div class="body"><span class="diff ${t.difficulty}">${DIFF_LABEL[t.difficulty]}</span>
-          <h4>${esc(t.name)}</h4><p>${esc(t.subtitle)} · Bestzeit ${best ? fmtTime(best.time) : '–'}</p>
+          <h4>${esc(t.name)}</h4><p>${esc(t.subtitle)} · ${t.endless ? `Bestweite ${g.progress.modeBest(t.id, 'endless') != null ? (g.progress.modeBest(t.id, 'endless') / 1000).toFixed(2).replace('.', ',') + ' km' : '–'}` : `Bestzeit ${best ? fmtTime(best.time) : '–'}`}</p>
           <p>${starsHtml(g.progress.stars(t.id), (t.challenges || []).length)} ${g.progress.medal(t.id) ? `&nbsp;<span class="medal-dot ${g.progress.medal(t.id)}"></span>${MEDAL_LABEL[g.progress.medal(t.id)]}` : ''}</p>
-          <p>${t.paths.map((p) => esc(p.name)).join(' · ')}</p></div></button>`;
+          <p>${t.paths ? t.paths.map((p) => esc(p.name)).join(' · ') : 'Pisten · Tiefschnee · Wälder · Kicker · Park'}</p></div></button>`;
         })
         .join('') +
       '';
@@ -788,6 +788,11 @@ export class UI {
 
 // kleine Streckenkarte als SVG aus den Kontrollpunkten (Talrichtung nach rechts)
 function trackArt(t) {
+  if (!t.paths) {
+    // Endless: geschwungene Linie, die aus dem Bild hinausläuft
+    const d = Array.from({ length: 31 }, (_, i) => `${i * 10},${(66 + Math.sin(i * 0.55) * 18 + Math.sin(i * 1.7) * 5).toFixed(1)}`).join(' ');
+    return `<svg viewBox="0 0 300 120" preserveAspectRatio="none"><path d="M0 60 L40 26 L70 46 L110 10 L150 42 L190 16 L230 44 L270 22 L300 34 L300 120 L0 120Z" fill="rgba(255,255,255,0.5)"/><polyline points="${d}" fill="none" stroke="#ff4b2b" stroke-width="4" stroke-linecap="round" stroke-dasharray="1 0"/><text x="286" y="108" text-anchor="end" font-size="34" font-weight="800" fill="#1d2733">∞</text></svg>`;
+  }
   const pts = t.paths.flatMap((p) => p.points.map((q) => [q[0], q[1]]));
   const xs = pts.map((p) => p[0]), zs = pts.map((p) => p[1]);
   const minX = Math.min(...xs), maxX = Math.max(...xs), minZ = Math.min(...zs), maxZ = Math.max(...zs);
