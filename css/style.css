@@ -164,7 +164,7 @@ kbd { display: inline-block; min-width: 24px; padding: 2px 6px; margin-right: 4p
 .touch-right { position: absolute; right: calc(18px + var(--safe-r)); bottom: calc(18px + var(--safe-b)); display: flex; flex-direction: column; align-items: flex-end; gap: 12px; pointer-events: none; }
 .touch-right button { pointer-events: auto; border-radius: 50%; background: rgba(9, 14, 21, 0.42); border: 2px solid rgba(255, 255, 255, 0.5); font: 700 17px/1 var(--head); letter-spacing: 0.03em; display: grid; place-items: center; transition: transform 0.06s, background 0.06s; }
 .touch-right button.down { transform: scale(0.93); background: rgba(255, 75, 43, 0.85); border-color: #fff; }
-.trick-pad { display: grid; grid-template-columns: repeat(4, 62px); gap: 8px; }
+.trick-pad { display: grid; grid-template-columns: repeat(5, 62px); gap: 8px; }
 .trick-pad button { width: 62px; height: 62px; font-size: 24px; align-content: center; }
 .trick-pad button small { display: block; font: 700 11px/1 var(--head); margin-top: 2px; opacity: 0.8; }
 .air .trick-pad button { border-color: var(--accent); background: rgba(255, 75, 43, 0.25); }
@@ -198,7 +198,7 @@ kbd { display: inline-block; min-width: 24px; padding: 2px 6px; margin-right: 4p
   .track-card p { display: none; }
   .fin-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .panel { padding: 14px 16px; }
-  .trick-pad { grid-template-columns: repeat(4, 54px); }
+  .trick-pad { grid-template-columns: repeat(5, 54px); }
   .trick-pad button { width: 54px; height: 54px; }
   #btnJump { width: 96px; height: 96px; }
   #btnBrake { width: 74px; height: 74px; }

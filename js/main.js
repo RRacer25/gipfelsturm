@@ -18,6 +18,7 @@ import { account } from './core/account.js';
 import { TRACKS, trackById } from './tracks/index.js';
 import { UI, fmtTime, BOARD_KEY } from './ui/ui.js';
 import { Pickups } from './game/pickups.js';
+import { SkiTracks } from './game/skitracks.js';
 import { LiveTrack } from './game/live.js';
 import { Avalanche } from './game/avalanche.js';
 import { GhostRecorder, GhostPlayer } from './game/ghost.js';
@@ -176,6 +177,7 @@ class Game {
     this.live = new LiveTrack(this.world, scene);
     this.avalanche = new Avalanche(this.world, scene);
     this.ghost = new GhostPlayer(scene, this.look);
+    this.skiTracks = new SkiTracks(scene, this.world);
     this.spray = new SnowSpray(scene, Math.round(900 * q.particles));
     this.spray.density = q.particles;
     this.snowfall = q.snowfall ? new Snowfall(scene, q.snowfall) : null;
@@ -310,6 +312,7 @@ class Game {
     this.ui.hideToast();
     this.ui.delta(null);
     this.spray.clear();
+    this.skiTracks.reset();
     this.placeAtStart();
     this.skier.tricks.resetRun();
     this.pickups.reset();
@@ -476,7 +479,9 @@ class Game {
         if (this.race) { this.race.crashes++; this.race.near.clear(); }
         const ava = this.race?.mode === 'avalanche';
         const tip = ava ? 'Schnell wieder aufstehen …' : this.touchEnabled() ? 'Tippe ↶ für den letzten Checkpoint' : 'R drücken für den letzten Checkpoint';
-        this.ui.trick('Crash', reason, 'bad', 2.2);
+        const lost = this.skier.tricks.lastLost;
+        this.ui.trick('Crash', lost > 0 ? `${reason} · Kombo verloren −${lost.toLocaleString('de-DE')}` : reason, 'bad', 2.2);
+        this.skier.tricks.lastLost = 0;
         this.ui.toast('Gestürzt', tip, 3.2);
       },
       onHit: () => this.audio.hit(),
@@ -551,6 +556,7 @@ class Game {
       this.chase.boostFov += ((sk.boosting ? 5 : 0) - this.chase.boostFov) * Math.min(1, dt * 4);
       this.chase.update(dt, sk);
       this.emitSpray(dt, c);
+      this.skiTracks.update(sk);
       if (sk.boosting) this.emitBoost(dt);
     } else if (this.mode === 'paused') {
       // nichts bewegen
@@ -710,7 +716,8 @@ class Game {
     const r = this.race;
     const sk = this.skier;
     const w = this.world;
-    sk.tricks.tick(sk.time);
+    const banked = sk.tricks.tick(sk.time);
+    if (banked > 0) this.ui.bonus(`Kombo gesichert  +${banked.toLocaleString('de-DE')}`);
     r.time += dt;
     r.maxSpeed = Math.max(r.maxSpeed, sk.state === 'crash' ? 0 : sk.speed);
     if (r.mode === 'tricks') {

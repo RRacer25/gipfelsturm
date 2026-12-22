@@ -3,7 +3,7 @@
 export class Input {
   constructor() {
     this.keys = new Set();
-    this.touch = { steer: 0, throttle: 0, brake: 0, jump: false, flip: 0, spin: 0 };
+    this.touch = { steer: 0, throttle: 0, brake: 0, jump: false, flip: 0, spin: 0, grab: false };
     this.prevJump = false;
     this.listeners = {};
     this.controls = { steer: 0, throttle: 0, brake: 0, flip: 0, spin: 0, boost: false, jumpHeld: false, jumpPressed: false, jumpReleased: false };
@@ -23,7 +23,7 @@ export class Input {
   onKey(e, down) {
     if (e.target && /INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return;
     const k = e.code;
-    const game = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'ShiftLeft', 'ShiftRight'];
+    const game = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'ShiftLeft', 'ShiftRight', 'KeyE'];
     if (game.includes(k)) e.preventDefault();
     if (down) {
       if (!this.keys.has(k)) {
@@ -50,6 +50,7 @@ export class Input {
     c.flip = clamp(kb('ArrowUp', 'ArrowDown') + t.flip, -1, 1);
     c.spin = clamp(kb('ArrowRight', 'ArrowLeft') + t.spin, -1, 1);
     c.boost = k.has('ShiftLeft') || k.has('ShiftRight') || !!t.boost;
+    c.grab = k.has('KeyE') || !!t.grab;
     const jump = k.has('Space') || t.jump;
     c.jumpPressed = c.jumpPressed || (jump && !this.prevJump);
     c.jumpReleased = c.jumpReleased || (!jump && this.prevJump);
@@ -155,6 +156,7 @@ export class TouchControls {
     hold('#btnBrake', () => { t.brakeBtn = 1; this.syncBrake(); }, () => { t.brakeBtn = 0; this.syncBrake(); });
     hold('#btnBack', () => (t.flip = -1), () => (t.flip = 0));
     hold('#btnFront', () => (t.flip = 1), () => (t.flip = 0));
+    hold('#btnGrab', () => (t.grab = true), () => (t.grab = false));
     hold('#btnSpinL', () => (t.spin = -1), () => (t.spin = 0));
     hold('#btnSpinR', () => (t.spin = 1), () => (t.spin = 0));
     hold('#btnTuck', () => (t.tuckBtn = 1), () => (t.tuckBtn = 0));

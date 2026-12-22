@@ -586,6 +586,43 @@ await test('Gebogenes Rail und Regenbogen: Grind läuft über alle Stücke', () 
     assert.ok(maxT > total * 0.6, `nur ${maxT.toFixed(1)} von ${total.toFixed(1)} m gegrindet`);
   }
 });
+console.log('\nTrick-System');
+const jump = (tt, now, pitch, spin, q = 'clean', opts = {}) => {
+  tt.takeoffAt(0, 0, 0);
+  for (let i = 0; i < 60; i++) tt.update(1 / 60, 2, pitch, spin);
+  return tt.land(q, now, opts);
+};
+await test('Sturz kostet die ungesicherte Kombo, auslaufende Kombo wird gesichert', () => {
+  const tt = new TrickTracker(); tt.resetRun();
+  jump(tt, 1, 0, Math.PI * 2);
+  jump(tt, 3, -Math.PI * 2, 0);
+  const before = tt.score;
+  assert.ok(tt.pending > 0 && tt.combo === 2);
+  const lost = tt.crashed();
+  assert.equal(lost, before);
+  assert.equal(tt.score, 0);
+  jump(tt, 20, 0, Math.PI * 2);
+  jump(tt, 22, 0, Math.PI * 3);
+  const banked = tt.tick(30);
+  assert.ok(banked > 0 && tt.pending === 0 && tt.score === banked);
+  tt.crashed();
+  assert.equal(tt.score, banked, 'gesicherte Punkte bleiben');
+});
+await test('Farmen lohnt sich nicht: gleicher Trick bringt immer weniger, Mini-Hüpfer nichts', () => {
+  const tt = new TrickTracker(); tt.resetRun();
+  const p = [];
+  for (let i = 0; i < 4; i++) p.push(jump(tt, i * 10, 0, Math.PI).points);
+  assert.ok(p[3] < p[0] * 0.5, p.join(','));
+  tt.takeoffAt(0, 0, 0);
+  for (let i = 0; i < 20; i++) tt.update(1 / 60, 0.3, 0, 0);
+  assert.equal(tt.land('clean', 100), null);
+});
+await test('Grab zählt als Trick und wird benannt', () => {
+  const tt = new TrickTracker(); tt.resetRun();
+  const r = jump(tt, 1, 0, Math.PI, 'clean', { grab: 0.6, board: true });
+  assert.ok(/Indy Grab/.test(r.name) && r.points > 400, `${r.name} ${r.points}`);
+});
+
 console.log('\nEndless Freeride');
 w = new EndlessWorld(endlessDef);
 await w.build(() => {});

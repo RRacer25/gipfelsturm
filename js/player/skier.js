@@ -356,6 +356,8 @@ export class Skier {
     this.air.up.copy(this.normal);
     this.air.jumped = jumped;
     this.air.time = 0;
+    this.air.grab = 0;
+    this.air.grabbing = false;
     this.takeoffPos = this.pos.clone();
     this.tricks.takeoffAt(this.pos.x, this.pos.y, this.pos.z);
     this.vis.crouchVel -= jumped ? 3 : 1;
@@ -395,6 +397,9 @@ export class Skier {
       const step = Math.PI, target = Math.round(air.spin / step) * step, off = target - air.spin;
       if (Math.abs(off) < 0.45 && Math.abs(air.spinVel) < 2.5) air.spinVel += off * 9 * dt;
     }
+    // Grab (E): Hand an Ski/Brett – zählt ab 0,3 s, wer bei der Landung noch greift, landet unsauber
+    air.grabbing = !!input.grab && air.time > 0.12;
+    if (air.grabbing) air.grab += dt;
     air.pitch += air.pitchVel * dt;
     air.spin += air.spinVel * dt;
     air.up.lerp(UP, Math.min(1, dt * 3)).normalize();
@@ -434,6 +439,7 @@ export class Skier {
     else if (tilt < 34 * DEG && eff < 28 * DEG && impact < 14.5) quality = 'clean';
     else if (tilt < 55 * DEG && eff < 50 * DEG && impact < 19) quality = 'sketchy';
     else quality = 'crash';
+    if (air.grabbing && !small) quality = quality === 'perfect' ? 'clean' : quality === 'clean' ? 'sketchy' : quality;
     if (quality === 'crash' && this.cheat?.god) quality = 'sketchy';
     this.grounded = true;
     v.addScaledVector(n, -v.dot(n));
@@ -452,7 +458,7 @@ export class Skier {
     v.multiplyScalar(loss);
     this.wobble = quality === 'sketchy' ? 1.3 : quality === 'clean' && (eff > 14 * DEG || tilt > 20 * DEG) ? 0.45 : 0;
     this.vis.crouchVel += 1.8 + impact * 0.4;
-    const result = this.tricks.land(quality, this.time, { switch: sw && !small });
+    const result = this.tricks.land(quality, this.time, { switch: sw && !small, grab: air.grab, board: this.gear === GEAR.board });
     this.hooks.onLand?.({ quality, impact, result, airTime: air.time, small });
   }
 
@@ -669,6 +675,7 @@ export class Skier {
   doCrash(reason, hard = false, force = false) {
     if (this.state === 'crash') return;
     if (this.cheat?.god && !force && reason !== 'Außerhalb der Strecke') return;
+    this.tricks.crashed(); // ungesicherte Kombo-Punkte sind weg
     this.grind = null;
     this.boosting = false;
     this.state = 'crash';
@@ -789,7 +796,7 @@ export class Skier {
     vis.brake = damp(vis.brake, this.grounded && input.brake > 0 && sp > 2 ? 1 : 0, 7, dt);
     vis.push = damp(vis.push, this.pushing && this.grounded ? 1 : 0, 6, dt);
     vis.spinArms = damp(vis.spinArms, air && Math.abs(this.air.spinVel) > 1 ? 1 : 0, 6, dt);
-    vis.flipTuck = damp(vis.flipTuck, air && Math.abs(this.air.pitchVel) > 1.5 ? 1 : 0, 7, dt);
+    vis.flipTuck = damp(vis.flipTuck, air && (Math.abs(this.air.pitchVel) > 1.5 || this.air.grabbing) ? 1 : 0, 7, dt);
     // Beschleunigung im Fahrer-Raum (für die Oberkörper-Feder)
     const lv = this.lastVisVel || (this.lastVisVel = this.vel.clone());
     const acc = this.tmp.v.copy(this.vel).sub(lv).divideScalar(Math.max(dt, 1e-3));

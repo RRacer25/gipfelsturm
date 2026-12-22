@@ -70,14 +70,19 @@ Lokal testen: `npm run cf:dev`. Weitere Seiten, die die API nutzen dürfen, steh
 | A / D | Joystick links/rechts | Lenken |
 | Leertaste (halten, loslassen) | „Sprung“ (halten, loslassen) | Absprung, länger halten = höher |
 | ↑ / ↓ | Front / Back | Frontflip / Backflip |
-| ← / → | Links / Rechts | Drehung |
+| ← / → | Links / Rechts | Drehung (in der Luft), am Boden: Ski quer stellen / rückwärts fahren |
+| E (halten) | „Grab“ | Grab in der Luft (vor der Landung loslassen) |
 | Shift (halten) | „Boost“ | Boost (füllt sich durch Tricks, knappe Ausweicher, Münzen) |
 | R | ↶ | Zum letzten Checkpoint |
 | Esc / P | ❚❚ | Pause |
 | C | Kamera-Knopf | Kamera: hinter dem Fahrer, Ego-Sicht, schräg von oben |
 | Y | Krone | Admin-Panel (nur Owner) |
 
-Punkte gibt es nur für gelandete Sprünge. Lässt du die Dreh-Taste los, rastet der Fahrer in die nächste saubere Lage ein. Wer zu weit dreht oder quer aufkommt, stürzt.
+Punkte gibt es nur für gelandete Sprünge (Bewertung Perfect / Good / Bad / Crash). Ohne Taste dreht man langsam aus; nur kurz vor einer sauberen Lage hilft der Körper nach. Wer zu weit dreht oder quer aufkommt, stürzt.
+
+**Kombo**: Tricks innerhalb von 6 s steigern den Multiplikator. Die Punkte der laufenden Kombo sind erst gesichert, wenn sie ohne Sturz ausläuft – ein Sturz kostet sie. Derselbe Trick kurz hintereinander bringt immer weniger, Mini-Hüpfer bringen nichts.
+
+**Fahrgefühl**: Carving über die Kante (je schneller, desto weiter der Radius), zu enge Kurven rutschen. Untergründe: präparierte Piste, Eis (rutschig, schlecht zu bremsen), unebener Schnee und Tiefschnee (langsamer). Auf Rails hält man mit A/D die Balance.
 
 ## Spielmodi und Fortschritt
 
@@ -87,7 +92,14 @@ Punkte gibt es nur für gelandete Sprünge. Lässt du die Dreh-Taste los, rastet
 - Pro Strecke gibt es 3 Herausforderungen (Sterne). Münzen und Sterne schalten Farben und Spezial-Ausrüstung frei (Menü „Charakter“).
 - **Inventar**: Ski oder Snowboard wählen. Das Snowboard springt höher, dreht schneller und lenkt weicher. Dazu 16 Skins mit Mustern, Leuchten (Neon, Lava, Polarlicht), Hologramm-Schimmer und Gold-Chrom; einmal gekauft, gelten sie für Ski und Board. Dazu Twin-Tip-Ski und Designs mit großem Schriftzug (Logo-Druck, Graffiti, Sonnengipfel).
 - **Charakter-Stil**: Schnitt Freeride (weite Kapuzenjacke, Baggy-Hose mit Aufnäher) oder Rennanzug (eng, gesteppt), Mütze mit Bommel oder Helm, Jacken-Muster (Diagonal, Brustband, Seitenstreifen, Einfarbig) mit frei wählbarer Zweitfarbe. Stoff, Kordeln, Bommel und Saum bewegen sich im Fahrtwind.
-- Strecken: **Adlerkamm** (schwer) und **Snowpark Sonnhang** (Kicker, Rails zum Grinden, Abendlicht).
+- **Freie Fahrt (Endless Freeride)**: unendlicher, zufällig erzeugter Berg ohne Grenzen – Pisten mit Abzweigungen, Tiefschnee, kleine Wälder mit versteckten Schneisen, Felsen, natürliche Kicker, Schluchten und Park-Abschnitte. Esc beendet die Fahrt mit Statistik (Strecke, Höhenmeter, Höchsttempo, Trickpunkte, gelungene Sprünge).
+- Strecken: **Adlerkamm** (schwer, mit Tiefschnee-Hang und versteckter Rinne), **Snowpark Sonnhang** (Kicker, Rails, Abendlicht), **Freestyle-Park Kristallhang** (langsam, Halfpipe, Steilkurve mit Wallride, Quarterpipe, Holz-Tisch, Schneetunnel, gerade/gebogene/abfallende/Regenbogen-Rails, Jib-Linie) und **Endless Freeride**.
+
+### Stand „Realism & Endless Freeride Update“
+
+Fertig: Fahrphysik (Carving, Untergründe, Switch), Körperanimation, Sprung/Landung/Rails, Lawinen-Fix, Freestyle-Park, Strecken-Verbesserungen (Pistenausstattung am Rand, keine Bäume auf Pisten), Endless Freeride, Kombo-System mit Verlust bei Sturz, Anti-Farming, Grabs, sichtbare Ski-Spuren.
+
+Offen: Geister von Freunden, eigene Herausforderungen für Endless-Streckenabschnitte, Feinschliff der Geräusche, Leistungsmessung auf echtem iPad.
 
 ## Projektaufbau
 
