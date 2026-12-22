@@ -10,7 +10,7 @@ import { dispatch, corsHeaders } from './api.js';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 // Nur diese Teile des Repos sind öffentlich
-const PUBLIC = ['index.html', 'css', 'js', 'vendor', 'test'];
+const PUBLIC = ['index.html', 'css', 'js', 'vendor'];
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json', '.ico': 'image/x-icon' };
 
 function clientIp(req) {
@@ -31,7 +31,6 @@ function send(res, status, data, extra = {}) {
 async function serveStatic(res, url) {
   let p = decodeURIComponent(url.pathname);
   if (p === '/') p = '/index.html';
-  if (p === '/test' || p === '/test/') p = '/test/index.html';
   const rel = p.replace(/^\/+/, '');
   if (!PUBLIC.some((x) => rel === x || rel.startsWith(`${x}/`))) return send(res, 404, { error: 'Nicht gefunden.' });
   const file = normalize(join(ROOT, rel));

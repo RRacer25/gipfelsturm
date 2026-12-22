@@ -563,6 +563,69 @@ await test('Rail verfehlen ist möglich (seitlich daneben)', () => {
   simulate(3, () => { if (sk.grind) grinded = true; return {}; });
   assert.ok(!grinded, 'trotz 1,2 m Abstand aufs Rail gezogen');
 });
+// Seitlich schräg auf ein Rail springen: ballistisch so starten, dass man bei t=0.4 (plus Versatz quer) ankommt
+function railSideJump(r, { approach = 55, yawOff = null, miss = 0, side = 1, speed = 9 } = {}) {
+  const T = 0.45, g = 9.81, D = Math.PI / 180;
+  const railYaw = Math.atan2(r.dx, r.dz);
+  const vdir = railYaw + side * approach * D; // Flugrichtung, von der Seite her aufs Rail zu
+  const vx = Math.sin(vdir) * speed, vz = Math.cos(vdir) * speed;
+  const ux = r.dz, uz = -r.dx; // seitliche Einheit (latS > 0)
+  const tx = r.x0 + r.dx * r.len * 0.4 - ux * side * miss, tz = r.z0 + r.dz * r.len * 0.4 - uz * side * miss;
+  const ty = r.y0 + (r.y1 - r.y0) * 0.4 + 0.05;
+  const heading = yawOff === null ? vdir : railYaw + yawOff * D;
+  sk.placeAt(tx - vx * T, tz - vz * T, heading, 0);
+  sk.state = 'ride'; sk.invulnerable = 0; events.length = 0;
+  sk.pos.y = ty + 0.5 * g * T * T;
+  sk.vel.set(vx, 0, vz);
+  sk.takeoff(true);
+  assert.ok(sk.pos.y > w.surface(sk.pos.x, sk.pos.z), 'Start unter dem Schnee');
+  const out = { grinded: false, maxJump: 0, heading0: heading, railYaw, yaw: null, style: null, grindTime: 0 };
+  const prev = new THREE.Vector3(), pv = new THREE.Vector3();
+  const dt = 1 / 60;
+  for (let t = 0; t < 2.5; t += dt) {
+    prev.copy(sk.pos); pv.copy(sk.vel);
+    const wasGrind = !!sk.grind;
+    const steer = sk.grind ? Math.max(-1, Math.min(1, -(sk.grind.bal * 2.2 + sk.grind.balV * 0.7))) : 0;
+    sk.update(dt, { steer, throttle: 0, brake: 0, flip: 0, spin: 0, jumpHeld: false, jumpPressed: false, jumpReleased: false });
+    if (sk.grind) {
+      out.grindTime += dt;
+      if (!out.grinded) { out.grinded = true; out.yaw = sk.grind.yaw; out.railYawG = sk.grind.railYaw; out.style = sk.grindStyle(sk.grind.yaw).name; out.headingAt = sk.heading; }
+    }
+    // Sprung in der Position gegenüber der erwarteten Bewegung (rund um das Aufspringen)
+    if (sk.grind || wasGrind) out.maxJump = Math.max(out.maxJump, prev.addScaledVector(pv, dt).distanceTo(sk.pos));
+    if (sk.state === 'crash') break;
+  }
+  return out;
+}
+const sideRail = w.rails.find((x) => !x.chained && !x.next && x.style === 'rail' && x.len > 12) || w.rails.find((x) => !x.chained && !x.next && x.len > 8);
+await test('Rail seitlich anspringen: 50° schräg, Winkel bleibt, kein Positionssprung', () => {
+  for (const side of [1, -1]) {
+    const o = railSideJump(sideRail, { approach: 50, side });
+    assert.ok(o.grinded, `seitlich (${side}) nicht aufs Rail gekommen`);
+    const exp = Math.atan2(Math.sin(o.heading0 - o.railYawG), Math.cos(o.heading0 - o.railYawG));
+    assert.ok(Math.abs(o.yaw - exp) < 0.05, `Grind-Winkel ${(o.yaw * 57.3).toFixed(0)}° statt ${(exp * 57.3).toFixed(0)}°`);
+    assert.ok(Math.abs(Math.abs(o.yaw) - 50 * Math.PI / 180) < 0.05, `Winkel zum Rail ${(o.yaw * 57.3).toFixed(0)}°`);
+    assert.ok(o.maxJump < 0.4, `Positionssprung ${o.maxJump.toFixed(2)} m`);
+    assert.ok(o.grindTime > 0.2, `nur ${o.grindTime.toFixed(2)} s auf dem Rail`);
+  }
+});
+await test('Rail seitlich anspringen: quer gelandet = Slide (90°), längs gedreht = 50-50', () => {
+  const slide = railSideJump(sideRail, { approach: 40, yawOff: 90 });
+  assert.ok(slide.grinded, 'quer nicht aufs Rail gekommen');
+  assert.ok(/slide/i.test(slide.style) && slide.style !== 'Wackel-Slide', `Stil ${slide.style}`);
+  assert.ok(Math.abs(Math.abs(slide.yaw) - Math.PI / 2) < 0.06, `Winkel ${(slide.yaw * 57.3).toFixed(0)}°`);
+  assert.ok(slide.maxJump < 0.4, `Positionssprung ${slide.maxJump.toFixed(2)} m`);
+  const fifty = railSideJump(sideRail, { approach: 35, yawOff: 5 });
+  assert.ok(fifty.grinded, '50-50 nicht aufs Rail gekommen');
+  assert.ok(/50-50/.test(fifty.style), `Stil ${fifty.style}`);
+  assert.ok(fifty.maxJump < 0.4, `Positionssprung ${fifty.maxJump.toFixed(2)} m`);
+});
+await test('Rail seitlich anspringen: zu kurz oder zu weit = daneben (kein Grind)', () => {
+  for (const miss of [1.0, -1.1]) {
+    const o = railSideJump(sideRail, { approach: 50, miss });
+    assert.ok(!o.grinded, `${miss > 0 ? 'zu kurz' : 'zu weit'} gesprungen und trotzdem aufs Rail`);
+  }
+});
 console.log('\nFreestyle-Park');
 w = new World(freestyle);
 await w.build(() => {});
