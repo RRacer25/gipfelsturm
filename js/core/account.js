@@ -77,6 +77,16 @@ class AccountManager {
     return !!this.current?.owner && !!this.current?.token;
   }
 
+  // Moderator-Konto? (Rang kommt vom Server; jede Moderations-Aktion prüft der Server selbst)
+  get isMod() {
+    return this.current?.role === 'mod' && !!this.current?.token;
+  }
+
+  // Team (Owner oder Moderator): Admin-Zentrale sichtbar
+  get isStaff() {
+    return this.isOwner || this.isMod;
+  }
+
   get accounts() {
     return this.state.list;
   }

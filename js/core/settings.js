@@ -32,6 +32,7 @@ export function defaultSettings() {
     quality: touch ? 'mittel' : 'hoch',
     resolution: 1,
     snowfall: true,
+    autoQuality: true, // automatische Qualität: bei zu wenig FPS Auflösung/Schatten/Sichtweite senken
     showFps: false,
     cameraShake: true,
     cameraDistance: 1,

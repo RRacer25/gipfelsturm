@@ -6,6 +6,9 @@ import * as THREE from 'three';
 import { shellGeo } from './outfit.js';
 import { skinMaterial, baseMaterial, skinById } from './skins.js';
 
+// Gerät unter den Füßen: Ski oder Brett. Bergrettung (equip 'sled', nur Owner) merkt sich in equipBase, worauf man ohne Schlitten fährt.
+export const gearKind = (look) => ((look.equip === 'sled' ? look.equipBase : look.equip) === 'board' ? 'board' : 'ski');
+
 const PI = Math.PI;
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 
@@ -403,7 +406,7 @@ export class GearShowcase {
   }
 
   sync(look, env) {
-    const equip = look.equip === 'board' ? 'board' : 'ski';
+    const equip = gearKind(look);
     const skin = (equip === 'board' ? look.boardSkin : look.skiSkin) || 'std';
     const k = this.key;
     if (k.equip === equip && k.skin === skin && k.color === look.skis) return;

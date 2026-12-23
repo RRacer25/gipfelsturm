@@ -6,6 +6,7 @@ import * as THREE from 'three';
 import { Noise2D, mulberry32, clamp, smoothstep } from './noise.js';
 import { makeSnowMaterial } from './terrain.js';
 import { Scenery } from './scenery.js';
+import { InstanceBins } from './instance-bins.js';
 
 const C = 96; // Kachelgröße (Darstellung und Objekte)
 const KX = 40, KZ = 55; // Zellen für natürliche Kicker
@@ -412,21 +413,15 @@ export class EndlessView {
       new THREE.ConeGeometry(0.85, 1.9, 7).translate(0, 4.9, 0),
     ]);
     const trunk = new THREE.CylinderGeometry(0.14, 0.2, 1.5, 5).translate(0, 0.75, 0);
-    this.treeF = new THREE.InstancedMesh(foliage, new THREE.MeshLambertMaterial({ color: '#ffffff' }), this.maxTrees);
-    this.treeT = new THREE.InstancedMesh(trunk, new THREE.MeshLambertMaterial({ color: '#4a3424' }), this.maxTrees);
+    // Instanzen in Raumzellen gebündelt (instance-bins.js): Culling für Bild und Schattenkarte
+    const BIN = 320; // groß genug für wenige Draw Calls, klein genug fürs Schatten-Culling
+    this.treeF = new InstanceBins(this.group, { geometry: foliage, material: new THREE.MeshLambertMaterial({ color: '#ffffff' }), color: true, castShadow: shadows, receiveShadow: true, binSize: BIN, height: 12 });
+    this.treeT = new InstanceBins(this.group, { geometry: trunk, material: new THREE.MeshLambertMaterial({ color: '#4a3424' }), castShadow: shadows, receiveShadow: true, binSize: BIN, height: 3 });
     this.maxRocks = 900;
-    this.rockM = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 1), new THREE.MeshLambertMaterial({ color: '#7b8088', flatShading: true }), this.maxRocks);
+    this.rockM = new InstanceBins(this.group, { geometry: new THREE.IcosahedronGeometry(1, 1), material: new THREE.MeshLambertMaterial({ color: '#7b8088', flatShading: true }), castShadow: shadows, receiveShadow: true, binSize: BIN, height: 6 });
     const pole = new THREE.CylinderGeometry(0.05, 0.05, 1.6, 5).translate(0, 0.8, 0);
     this.maxMarkers = 1500;
-    this.markM = new THREE.InstancedMesh(pole, new THREE.MeshLambertMaterial({ color: '#ffffff' }), this.maxMarkers);
-    for (const m of [this.treeF, this.treeT, this.rockM, this.markM]) {
-      m.count = 0;
-      m.frustumCulled = false;
-      m.castShadow = shadows;
-      m.receiveShadow = true;
-      this.group.add(m);
-    }
-    this.markM.castShadow = false;
+    this.markM = new InstanceBins(this.group, { geometry: pole, material: new THREE.MeshLambertMaterial({ color: '#ffffff' }), color: true, castShadow: false, receiveShadow: true, binSize: BIN, height: 2 });
     this.railMat = new THREE.MeshLambertMaterial({ color: '#c9d2dc' });
     this.postMat = new THREE.MeshLambertMaterial({ color: '#2a3340' });
     this.boxMat = new THREE.MeshLambertMaterial({ color: '#ff4b2b' });
@@ -440,6 +435,7 @@ export class EndlessView {
     const w = this.world;
     const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3(), col = new THREE.Color(), up = new THREE.Vector3(0, 1, 0);
     let nt = 0, nr = 0, nm = 0;
+    for (const b of [this.treeF, this.treeT, this.rockM, this.markM]) b.begin();
     const n = Math.ceil(this.treeR / C);
     const ci0 = Math.floor(cx / C), cj0 = Math.floor(cz / C);
     const list = [];
@@ -454,32 +450,27 @@ export class EndlessView {
         if (nt >= this.maxTrees) break;
         q.setFromAxisAngle(up, (t.x * 13.1 + t.z * 7.7) % 6.28);
         m4.compose(p.set(t.x, t.y - 0.25, t.z), q, s.set(t.s, t.s * (0.95 + ((t.x * 3.3) % 0.2)), t.s));
-        this.treeF.setMatrixAt(nt, m4);
-        this.treeT.setMatrixAt(nt, m4);
         const v = ((t.x * 7.31 + t.z * 3.17) % 1 + 1) % 1;
         col.setRGB(0.15 + v * 0.06, 0.3 + v * 0.08, 0.22 + v * 0.04);
-        this.treeF.setColorAt(nt, col);
+        this.treeF.add(m4, col);
+        this.treeT.add(m4);
         nt++;
       }
       for (const r of ch.rocks) {
         if (nr >= this.maxRocks) break;
         q.setFromAxisAngle(up, r.rot);
         m4.compose(p.set(r.x, r.y - r.s * 0.3, r.z), q, s.set(r.s, r.s * 0.7, r.s));
-        this.rockM.setMatrixAt(nr++, m4);
+        this.rockM.add(m4);
+        nr++;
       }
       for (const mk of ch.markers) {
         if (nm >= this.maxMarkers) break;
         m4.makeTranslation(mk.x, mk.y - 0.1, mk.z);
-        this.markM.setMatrixAt(nm, m4);
-        this.markM.setColorAt(nm, col.set(mk.red ? '#e8352b' : '#1a1d22'));
+        this.markM.add(m4, col.set(mk.red ? '#e8352b' : '#1a1d22'));
         nm++;
       }
     }
-    this.treeF.count = nt; this.treeT.count = nt; this.rockM.count = nr; this.markM.count = nm;
-    for (const m of [this.treeF, this.treeT, this.rockM, this.markM]) {
-      m.instanceMatrix.needsUpdate = true;
-      if (m.instanceColor) m.instanceColor.needsUpdate = true;
-    }
+    for (const b of [this.treeF, this.treeT, this.rockM, this.markM]) b.end();
   }
 
   syncRails() {

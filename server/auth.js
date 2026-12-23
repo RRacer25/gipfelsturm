@@ -84,8 +84,12 @@ export function login(nick, password, ip = '?', device = '') {
     hit(`nick:${norm}`); hit(`ip:${ip}`);
     throw new HttpError(401, 'Name oder Passwort falsch.');
   }
-  const full = q('SELECT banned, ban_reason FROM accounts WHERE id = ?').get(acc.id);
-  if (full.banned) throw new HttpError(403, `Dieses Konto ist gesperrt${full.ban_reason ? `: ${full.ban_reason}` : '.'}`);
+  const full = q('SELECT * FROM accounts WHERE id = ?').get(acc.id);
+  if (full.banned) {
+    // Zeitsperre: Ende mit angeben (abgelaufene Sperren hebt server/moderation.js vorher auf)
+    const until = full.ban_until ? ` bis ${new Date(full.ban_until).toLocaleString('de-DE', { timeZone: 'Europe/Berlin', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })} Uhr` : '';
+    throw new HttpError(403, `Dieses Konto ist gesperrt${until}${full.ban_reason ? `: ${full.ban_reason}` : '.'}`, { banUntil: full.ban_until || null });
+  }
   attempts.delete(`nick:${norm}`);
   q('UPDATE accounts SET last_login = ? WHERE id = ?').run(now(), acc.id);
   return { id: acc.id, session: createSession(acc.id, device) };

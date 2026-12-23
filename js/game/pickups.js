@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 
 const COIN_R = 1.35; // Sammelradius
+const COIN_DRAW_DIST = 320; // weiter entfernte Münzen sind ohnehin nur Pixel groß
 
 export class Pickups {
   constructor(world, scene) {
@@ -88,6 +89,7 @@ export class Pickups {
     const alive = skier.state === 'ride';
     for (const s of this.sets) {
       const { im, list, scale } = s;
+      let n = 0; // nur sichtbare Münzen in der Nähe zeichnen (kompakt, spart Dreiecke und Upload)
       for (let i = 0; i < list.length; i++) {
         const c = list[i];
         if (!c.taken && alive) {
@@ -108,11 +110,15 @@ export class Pickups {
           sz = c.popT < 0.25 ? scale * (1 + c.popT * 2) * (1 - c.popT * 4) : 0;
           y += c.popT * 4;
         }
+        if (sz <= 0) continue;
+        const fx = c.x - p.x, fz = c.z - p.z;
+        if (fx * fx + fz * fz > COIN_DRAW_DIST * COIN_DRAW_DIST) continue;
         this.q.setFromAxisAngle(this.up, this.time * 3 + i * 0.7);
-        this.sc.setScalar(Math.max(0, sz));
+        this.sc.setScalar(sz);
         this.ps.set(c.x, y, c.z);
-        im.setMatrixAt(i, this.m4.compose(this.ps, this.q, this.sc));
+        im.setMatrixAt(n++, this.m4.compose(this.ps, this.q, this.sc));
       }
+      im.count = n;
       im.instanceMatrix.needsUpdate = true;
     }
     // Bonus-Tore: Querung der Torlinie innerhalb der Torbreite

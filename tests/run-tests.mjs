@@ -1080,6 +1080,145 @@ await test('Untergründe: Piste, Eis, unebener Schnee und Tiefschnee kommen vor'
   st.replaceProfile(keep);
 }
 
+// ---------- Shop ----------
+{
+  const { store: st } = await import('../js/core/storage.js');
+  const SH = await import('../js/game/shop.js');
+  const SO = await import('../js/player/shop-outfits.js');
+  const { SHOP_SKINS } = await import('../js/player/shop-skins.js');
+  const { TRAILS } = await import('../js/game/trail-fx.js');
+  const { mergeSaves } = await import('../js/core/account.js');
+  const keep = st.snapshot();
+  const keepNew = st.get('shopNew', []);
+  const fresh = (extra = {}) => { st.replaceProfile({ coins: 0, ...extra }); return new Progress(); };
+
+  await test('Shop: Katalog mit genug neuen Sachen, eindeutigen Schlüsseln und Seltenheiten', () => {
+    assert.ok(SHOP_SKINS.filter((s) => !s.reward).length >= 12, 'mind. 12 neue Ski-/Board-Designs');
+    assert.ok(SO.SHOP_OUTFITS.length >= 10 && SO.SHOP_HATS.length >= 6 && SO.SHOP_LENSES.length >= 6 && SO.SHOP_GLOVES.length >= 4 && SO.SHOP_PACKS.length >= 3);
+    assert.equal(TRAILS.length, 4);
+    const keys = new Set();
+    for (const it of SH.CATALOG) {
+      assert.ok(!keys.has(it.key), `doppelt: ${it.key}`); keys.add(it.key);
+      assert.ok(SH.RARITY[it.rarity], `${it.id}: Seltenheit`);
+      assert.ok(SH.CATS.some((c) => c.id === it.cat));
+      if (it.reward) assert.ok(it.stars > 0, `${it.id}: Belohnung braucht Sterne`);
+      else assert.ok(it.price > 0, `${it.id}: Preis`);
+    }
+    assert.ok(SH.CATALOG.some((i) => i.reward && i.cat === 'outfit') && SH.CATALOG.some((i) => i.rotation), 'Belohnungs- und Rotations-Sachen');
+    // keine Sponsor-Sachen im Shop
+    assert.ok(!SH.CATALOG.some((i) => i.id.startsWith('sp_')));
+    for (const b of SH.BUNDLES) assert.equal(SH.bundleItems(b).length, b.items.length, b.id);
+    // Preise passen zur Münz-Wirtschaft: nichts unter 100, Legendäres teuer
+    assert.ok(SH.CATALOG.filter((i) => !i.legacy && !i.reward).every((i) => i.price >= 100));
+    assert.ok(SH.CATALOG.filter((i) => i.rarity === 'legendary' && !i.legacy && !i.reward).every((i) => i.price >= 700));
+  });
+
+  await test('Shop: Tagesangebot ist pro Datum fest, wechselt um Mitternacht, 6 Plätze mit Angebot des Tages', () => {
+    const a = SH.dailyOffers(new Date(2026, 11, 23, 0, 1)), b = SH.dailyOffers(new Date(2026, 11, 23, 23, 59));
+    assert.deepEqual(a.map((o) => o.item.key), b.map((o) => o.item.key), 'gleicher Tag = gleiche Angebote');
+    assert.equal(a.length, SH.DAILY_SLOTS);
+    assert.equal(new Set(a.map((o) => o.item.key)).size, 6, 'keine Doppelten');
+    assert.ok(a[0].deal && a[0].off >= 0.3 && a[0].off <= 0.5 && a[0].price < a[0].item.price);
+    assert.ok(['epic', 'legendary'].includes(a[0].item.rarity));
+    assert.ok(a.slice(1).every((o) => !o.deal && o.price === o.item.price));
+    assert.ok(a.every((o) => !o.item.reward));
+    assert.notEqual(SH.dayKey(new Date(2026, 11, 23, 23, 59)), SH.dayKey(new Date(2026, 11, 24, 0, 1)));
+    // über zwei Wochen hinweg wechselt das Angebot
+    const days = new Set(Array.from({ length: 14 }, (_, i) => SH.dailyOffers(new Date(2026, 11, 1 + i, 12)).map((o) => o.item.key).join()));
+    assert.ok(days.size >= 12, `zu wenig Abwechslung (${days.size})`);
+    assert.ok(SH.secondsToMidnight(new Date(2026, 11, 23, 23, 59, 0)) === 60);
+  });
+
+  await test('Shop: Kauf zieht genau einmal Münzen ab, ohne Münzen kein Kauf, Besitz bleibt', () => {
+    const day = new Date(2026, 11, 23, 12);
+    const offers = SH.dailyOffers(day);
+    const item = SH.CATALOG.find((i) => !i.reward && !i.rotation && !offers.some((o) => o.item.key === i.key) && i.cat === 'outfit');
+    let p = fresh({ coins: item.price - 1 });
+    let r = SH.buyItem(p, item, day);
+    assert.equal(r.ok, false); assert.equal(r.reason, 'coins'); assert.equal(r.missing, 1);
+    assert.equal(p.coins, item.price - 1); assert.ok(!SH.isOwned(item));
+    p = fresh({ coins: item.price + 50 });
+    r = SH.buyItem(p, item, day);
+    assert.equal(r.ok, true); assert.equal(p.coins, 50);
+    r = SH.buyItem(p, item, day);
+    assert.equal(r.already, true); assert.equal(p.coins, 50, 'zweiter Kauf kostet nichts');
+    assert.ok(new Progress().owned[item.key], 'im Spielstand gespeichert');
+    assert.ok(SH.newKeys().includes(item.key), 'als neu markiert');
+    SH.clearNew(item.key);
+    assert.ok(!SH.newKeys().includes(item.key));
+    // Angebot des Tages zum reduzierten Preis
+    p = fresh({ coins: 5000 });
+    r = SH.buyItem(p, offers[0].item, day);
+    assert.equal(r.price, offers[0].price); assert.equal(p.coins, 5000 - offers[0].price);
+    // Legendäres nur im Angebot, Belohnungen nie
+    const rot = SH.CATALOG.find((i) => i.rotation && !offers.some((o) => o.item.key === i.key));
+    assert.equal(SH.buyItem(fresh({ coins: 99999 }), rot, day).reason, 'rotation');
+    const rew = SH.CATALOG.find((i) => i.reward && i.cat === 'outfit');
+    assert.equal(SH.buyItem(fresh({ coins: 99999 }), rew, day).reason, 'reward');
+    // mit genug Sternen gehört die Belohnung dir
+    fresh({ stars: { adlerkamm: Array(rew.stars).fill(true) } });
+    assert.ok(SH.isOwned(rew) && new Progress().outfitOwned(rew.id));
+  });
+
+  await test('Shop: Pakete 25 % günstiger, Gekauftes wird nicht doppelt berechnet', () => {
+    const b = SH.BUNDLES[0];
+    const items = SH.bundleItems(b);
+    const full = items.reduce((a, i) => a + i.price, 0);
+    let p = fresh({ coins: 10000 });
+    assert.equal(SH.bundlePrice(b).price, SH.discounted(full, 0.25));
+    st.set('owned', { [items[0].key]: true });
+    const bp = SH.bundlePrice(b);
+    assert.equal(bp.open.length, items.length - 1);
+    assert.equal(bp.full, full - items[0].price);
+    const r = SH.buyBundle(p, b);
+    assert.equal(r.ok, true); assert.equal(p.coins, 10000 - bp.price);
+    assert.ok(items.every((i) => SH.isOwned(i)));
+    assert.equal(SH.buyBundle(p, b).already, true); assert.equal(p.coins, 10000 - bp.price);
+    p = fresh({ coins: 10 });
+    assert.equal(SH.buyBundle(p, b).reason, 'coins'); assert.equal(p.coins, 10);
+  });
+
+  await test('Shop: alter Spielstand lädt, fremde Shop-Sachen fallen weg, Cloud-Merge behält Käufe', () => {
+    const old = { jacket: '#e8352b', fit: 'race', head: 'helmet', skiSkin: 'fade', outfit: 'none' }; // Stand vor dem Shop
+    const l = upgradeLook(old);
+    assert.equal(l.hat, 'none'); assert.equal(l.trail, 'none'); assert.equal(l.glove, 'none'); assert.equal(l.skiSkin, 'fade');
+    assert.doesNotThrow(() => new SkierModel(l));
+    fresh({ coins: 0 });
+    const bad = SH.sanitizeLook({ ...l, hat: 'hat_gold', trail: 'tr_aurora', outfit: 'of_stealth', lens: 'ln_night', glove: 'gl_chrome', packStyle: 'pk_gold' });
+    assert.equal(bad.hat, 'none'); assert.equal(bad.trail, 'none'); assert.equal(bad.outfit, 'none'); assert.equal(bad.lens, 'mirror'); assert.equal(bad.glove, 'none'); assert.equal(bad.packStyle, 'none');
+    // Sponsor-Outfits und alte Gläser bleiben unangetastet
+    const ok = SH.sanitizeLook({ ...l, lens: 'iridium', outfit: 'sp_knusper' });
+    assert.equal(ok.lens, 'iridium'); assert.equal(ok.outfit, 'sp_knusper');
+    const m = mergeSaves({ coins: 100, owned: { 'hat:hat_racer': true } }, { coins: 50, owned: { 'trail:tr_ice': true, 'skin:sh_pixel': true } });
+    assert.ok(m.owned['hat:hat_racer'] && m.owned['trail:tr_ice'] && m.owned['skin:sh_pixel']);
+    // Inventar zeigt ungekaufte Shop-Skins nicht
+    const p = fresh({ owned: { 'skin:sh_pixel': true } });
+    const ids = p.inventorySkins().map((s) => s.id);
+    assert.ok(ids.includes('sh_pixel') && !ids.includes('sh_dragon') && ids.includes('fade'));
+  });
+
+  await test('Shop: jedes Teil lässt sich anziehen (Ski und Snowboard), Optik übernimmt Schnitt und Farben', () => {
+    for (const equip of ['ski', 'board']) {
+      for (const it of SH.CATALOG.filter((i) => !i.legacy)) {
+        const look = { ...DEFAULT_LOOK, equip, ...SH.lookPatch(it, { ...DEFAULT_LOOK, equip }) };
+        const m = new SkierModel(look);
+        assert.ok(m.root.children.length > 0, it.id);
+        if (it.cat === 'outfit') { assert.equal(m.eff.sponsorOutfit, it.id); assert.equal(m.eff.pattern, 'sponsor'); }
+        if (it.cat === 'hat') assert.equal(m.eff.head, SO.hatById(it.id).head);
+        if (it.cat === 'glove') assert.equal(m.eff.gloves, SO.gloveById(it.id).color);
+        assert.ok(SH.isEquipped(it, look), `${it.id} angezogen`);
+      }
+    }
+    const aero = new SkierModel({ ...DEFAULT_LOOK, fit: 'free', pantsStyle: 'baggy', outfit: 'of_aero' });
+    assert.equal(aero.eff.fit, 'race'); assert.equal(aero.eff.pantsStyle, 'slim');
+    // Ausziehen setzt auf Standard zurück
+    assert.deepEqual(SH.unequipPatch(SH.itemById('hat_racer')), { hat: 'none' });
+  });
+
+  st.replaceProfile(keep);
+  st.set('shopNew', keepNew);
+}
+
 console.log('  Autopilot-Zeiten:', Object.entries(runTimes).map(([k, v]) => `${k} ${v.toFixed(1)} s`).join(', '));
 
 console.log(`\n${passed} bestanden, ${failed} fehlgeschlagen\n`);

@@ -7,6 +7,7 @@ import * as THREE from 'three';
 import { outfitById, sponsorById, drawEmblem, drawWordmark, drawSponsorName, pattern, sloganFor, GOLD } from '../game/sponsors.js';
 import { drawRREmblem, drawRRWordmark, drawRRLines, carbon, RR_RED, RR_WHITE } from '../game/rracer-logo.js';
 import { seams } from './cloth.js';
+import { isShopOutfit, applyShopLook, shopOutfitGloss, shopJacketTexture, shopSleeveTexture, shopLegTexture, hatHelmetTexture, hatCuffTexture, shopOutfitChipUrl } from './shop-outfits.js';
 
 const hasDom = typeof document !== 'undefined';
 const cache = new Map();
@@ -51,12 +52,17 @@ export function outfitColors(info) {
 
 // Pro-Outfit von RRacer Studios glänzt (Lack); sonst null = Stoff wie gehabt
 export function outfitGloss(id) {
+  if (isShopOutfit(id)) return shopOutfitGloss(id);
   const info = outfitInfo(id);
   return info && info.pro && info.sp.emblem === 'rr' ? 0.38 : null;
 }
 
 // Farben, die das Outfit in der Optik ersetzt (Gesicht, Haare, Schnitt und Brillenglas bleiben)
+// Shop-Kleidung (Outfits, Helme/Mützen, Handschuhe, Rucksäcke) kommt in js/player/shop-outfits.js dazu
 export function applyOutfit(look) {
+  return applyShopLook(look, applySponsorOutfit(look));
+}
+function applySponsorOutfit(look) {
   const info = outfitInfo(look.outfit);
   if (!info) return look;
   const k = outfitColors(info);
@@ -147,6 +153,7 @@ function applySeams(g, S, style) {
 
 // Jacke (Rumpf): u rundherum ab vorne über links, v vom Saum (hemY) bis zum Kragen (0.565)
 export function jacketTexture(id, style, hemY) {
+  if (isShopOutfit(id)) return shopJacketTexture(id, style, hemY);
   const info = outfitInfo(id);
   if (!info) return null;
   return cached(`j|${id}|${style}|${hemY.toFixed(3)}`, () => {
@@ -284,6 +291,7 @@ function rrLeg(g, W, H, info, k, logo, put) {
 
 // Ärmel: side 1 = links (+x, Außenseite u = 0.25), -1 = rechts (u = 0.75). v vom Bündchen zur Schulter.
 export function sleeveTexture(id, side) {
+  if (isShopOutfit(id)) return shopSleeveTexture(id, side);
   const info = outfitInfo(id);
   if (!info) return null;
   return cached(`s|${id}|${side}`, () => {
@@ -318,6 +326,7 @@ export function sleeveTexture(id, side) {
 
 // Hosenbein: Seitenstreifen, auf dem linken Oberschenkel vorne-außen das Logo. shinBot: Unterkante des Beins.
 export function legTexture(id, shinBot, logo) {
+  if (isShopOutfit(id)) return shopLegTexture(id, shinBot, logo);
   const info = outfitInfo(id);
   if (!info) return null;
   return cached(`l|${id}|${shinBot.toFixed(3)}|${logo ? 1 : 0}`, () => {
@@ -346,6 +355,7 @@ export function legTexture(id, shinBot, logo) {
 
 // Helmschale (domeGeometry: u = 0 hinten, 0.5 vorne, 0.75 links; v = 1 oben, 0 am Rand)
 export function helmetTexture(id) {
+  if (id && id.startsWith('hat_')) return hatHelmetTexture(id);
   const info = outfitInfo(id);
   if (!info) return null;
   return cached(`h|${id}`, () => {
@@ -375,6 +385,7 @@ export function helmetTexture(id) {
 
 // Umschlag der Mütze (gleiche Abwicklung wie die Helmschale, nur ein schmales Band)
 export function cuffTexture(id) {
+  if (id && id.startsWith('hat_')) return hatCuffTexture(id);
   const info = outfitInfo(id);
   if (!info) return null;
   return cached(`c|${id}`, () => {
@@ -422,6 +433,7 @@ export function strapTexture(id) {
 const chipCache = new Map();
 export function outfitChipUrl(id) {
   if (!hasDom) return '';
+  if (isShopOutfit(id)) return shopOutfitChipUrl(id);
   if (chipCache.has(id)) return chipCache.get(id);
   const info = outfitInfo(id);
   if (!info) return '';

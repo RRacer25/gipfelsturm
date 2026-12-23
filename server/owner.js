@@ -102,7 +102,7 @@ export function ban(actor, id, on, reason) {
   const a = getAcc(id);
   protect(a, 'gesperrt');
   const why = on ? String(reason || '').trim().slice(0, 120) || null : null;
-  q('UPDATE accounts SET banned = ?, ban_reason = ? WHERE id = ?').run(on ? 1 : 0, why, a.id);
+  q('UPDATE accounts SET banned = ?, ban_reason = ?, ban_until = NULL WHERE id = ?').run(on ? 1 : 0, why, a.id);
   if (on) revokeAllSessions(a.id);
   audit(actor, on ? 'ban' : 'unban', a.nick, why ? { reason: why } : null);
   return { ok: true };
@@ -125,7 +125,7 @@ export function deleteAccount(actor, id, confirm) {
   return { ok: true };
 }
 
-// Moderator-Rang (hat vorerst noch keine Rechte)
+// Moderator-Rang: Rechte siehe server/moderation.js (PERMS)
 export function setRole(actor, id, role) {
   const a = getAcc(id);
   protect(a, 'herabgestuft');
@@ -146,4 +146,12 @@ export function setVerified(actor, id, on) {
 export function auditLog() {
   return q('SELECT at, actor, action, target, detail FROM audit ORDER BY id DESC LIMIT 100').all()
     .map((r) => ({ ...r, detail: r.detail ? JSON.parse(r.detail) : null }));
+}
+
+// Bergrettungs-Schlitten: Freigabe kommt nur vom Server (assertOwner in der Route), Aufruf wird protokolliert
+export function callRescue(actor) {
+  // Freigabe wird bei jedem Spielstart geprüft – ins Protokoll höchstens alle 6 Stunden, damit es lesbar bleibt
+  const lastCall = q("SELECT at FROM audit WHERE action = 'rescue.call' AND actor = ? ORDER BY id DESC LIMIT 1").get(actor.nick);
+  if (!lastCall || Date.now() - lastCall.at > 6 * 3600_000) audit(actor, 'rescue.call', null);
+  return { ok: true, owner: true, vehicle: 'rescue', plate: 'OWNER-1' };
 }

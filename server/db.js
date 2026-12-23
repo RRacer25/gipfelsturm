@@ -82,6 +82,9 @@ function migrate() {
 }
 
 let driver = null;
+// Weitere Module (z. B. server/moderation.js) können eigene Tabellen anlegen/umstellen
+const schemaHooks = [];
+export function onSchema(fn) { schemaHooks.push(fn); if (driver) fn(driver); }
 // driver: { prepare(sql) -> {get, all, run}, exec(sql), transaction(fn) | null, close() }
 export function useDriver(d, { schema = true } = {}) {
   if (driver?.close) driver.close();
@@ -91,6 +94,7 @@ export function useDriver(d, { schema = true } = {}) {
   if (schema) {
     driver.exec(SCHEMA);
     migrate();
+    for (const fn of schemaHooks) fn(driver);
   }
   return driver;
 }

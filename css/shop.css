@@ -1,0 +1,115 @@
+/* Shop (js/ui/shop-ui.js) und Shop-Sachen im Inventar */
+.menu-nav .shop-btn b::after { content: ' NEU'; font-size: 0.62em; vertical-align: 0.35em; color: #ffd04d; letter-spacing: 0.05em; }
+
+.panel.side.shop-panel { width: min(560px, 56vw); display: flex; flex-direction: column; overflow: hidden; padding-bottom: 14px; }
+.shop-panel header { margin-bottom: 10px; }
+.shop-tabs { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 8px; scrollbar-width: none; flex: none; }
+.shop-tabs::-webkit-scrollbar { display: none; }
+.shop-tabs button { flex: none; padding: 8px 12px; border-radius: 999px; background: var(--glass-2); border: 1px solid var(--line); font: 700 14px/1 var(--head); letter-spacing: 0.02em; white-space: nowrap; min-height: 36px; }
+.shop-tabs button.on { background: #fff; color: #10161e; border-color: #fff; }
+.shop-tabs button:first-child { background: linear-gradient(90deg, rgba(255, 176, 32, 0.25), rgba(255, 75, 43, 0.25)); border-color: rgba(255, 176, 32, 0.6); }
+.shop-tabs button:first-child.on { background: linear-gradient(90deg, #ffb020, #ff6a2b); color: #10161e; }
+.shop-body { flex: 1 1 auto; overflow-y: auto; min-height: 0; padding: 4px 2px 8px; -webkit-overflow-scrolling: touch; touch-action: pan-y; }
+.shop-timer { font: 700 14px/1 var(--head); color: var(--mute); margin: 2px 0 10px; letter-spacing: 0.03em; }
+.shop-timer b { color: #fff; font-variant-numeric: tabular-nums; }
+
+.shop-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 10px; }
+.shop-grid.daily { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.shop-grid.daily .shop-card { min-height: 0; padding-bottom: 8px; }
+.shop-grid.daily .shop-card.deal { grid-column: span 2; grid-row: span 2; justify-content: center; }
+.shop-grid.daily .shop-card.deal .art { height: 160px; }
+.shop-grid.daily .shop-card.deal .art.chip img { width: 150px; height: 150px; }
+.shop-grid.daily .shop-card.deal .art.ski i { width: 20px; height: 152px; border-radius: 11px 11px 8px 8px / 22px 22px 10px 10px; }
+.shop-grid.daily .shop-card.deal .art.board i { width: 42px; height: 152px; border-radius: 24px / 36px; }
+.shop-grid.daily .shop-card.deal b { font-size: 20px; }
+.shop-grid.daily .shop-card.deal .price { font-size: 17px; margin-top: 6px; }
+.shop-card { --rc: #b9c3cf; position: relative; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 10px 6px 9px; border-radius: 14px; min-height: 178px; overflow: hidden;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--rc) 24%, transparent) 0%, rgba(255, 255, 255, 0.04) 55%); border: 2px solid color-mix(in srgb, var(--rc) 55%, transparent); text-align: center; }
+.shop-card::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 4px; background: var(--rc); }
+.shop-card:hover { border-color: var(--rc); }
+.shop-card.on { border-color: #fff; box-shadow: 0 0 0 3px color-mix(in srgb, var(--rc) 45%, transparent), 0 8px 24px rgba(0, 0, 0, 0.35); }
+.shop-card.r-legendary { background: linear-gradient(160deg, rgba(255, 176, 32, 0.32), rgba(255, 90, 30, 0.08) 60%, rgba(255, 255, 255, 0.04)); }
+.shop-card.r-legendary::before { content: ''; position: absolute; inset: 0; background: linear-gradient(115deg, transparent 35%, rgba(255, 230, 150, 0.22) 50%, transparent 65%); background-size: 300% 100%; animation: shopShine 3.2s linear infinite; pointer-events: none; }
+@keyframes shopShine { from { background-position: 150% 0; } to { background-position: -150% 0; } }
+.shop-card .art { height: 104px; display: flex; gap: 7px; align-items: center; justify-content: center; }
+.shop-card .art i { display: block; background-size: 100% 100%; box-shadow: 0 3px 10px rgba(0, 0, 0, 0.45), inset 0 0 0 1px rgba(255, 255, 255, 0.15); }
+.shop-card .art.ski i { width: 13px; height: 100px; border-radius: 7px 7px 5px 5px / 14px 14px 6px 6px; }
+.shop-card .art.board i { width: 28px; height: 100px; border-radius: 14px / 22px; }
+.shop-card .art.chip img { width: 84px; height: 84px; display: block; filter: drop-shadow(0 4px 8px rgba(0, 0, 0, 0.45)); }
+.shop-card .rar { font: 800 10.5px/1 var(--head); letter-spacing: 0.08em; text-transform: uppercase; color: var(--rc); }
+.shop-card b { font: 800 14px/1.1 var(--head); }
+.shop-card small.cat { color: var(--mute); font-size: 11.5px; line-height: 1; }
+.shop-card .price { font: 700 13px/1 var(--head); color: #ffd04d; display: flex; gap: 4px; align-items: center; margin-top: auto; }
+.shop-card .price s, .bundle-card .price s { color: var(--mute); font-weight: 600; margin-right: 2px; }
+.shop-card .price.have, .bundle-card .price.have { color: #8fe3a8; }
+.shop-card .price.rot { color: #ffb020; font-size: 11.5px; }
+.shop-card .price.reward { color: #ffd04d; }
+.shop-card.owned .art { opacity: 0.95; }
+.shop-card .tag { position: absolute; top: 6px; right: 6px; z-index: 2; font: 800 10px/1 var(--head); padding: 3px 6px; border-radius: 6px; background: #fff; color: #10161e; letter-spacing: 0.04em; }
+.shop-card .tag.fx { left: 6px; right: auto; background: linear-gradient(90deg, #ff3bd4, #2fd3ff); color: #fff; }
+.shop-card .tag.eq { background: #8fe3a8; }
+.shop-card .tag.new { left: 6px; right: auto; background: #ff4b2b; color: #fff; animation: newPulse 1.4s ease-in-out infinite; }
+.shop-card .tag.new ~ .tag.eq { right: 6px; }
+@keyframes newPulse { 50% { transform: scale(1.12); } }
+.deal-tag { position: absolute; top: 0; left: 0; right: 0; z-index: 2; padding: 4px 6px; font: 800 11px/1 var(--head); letter-spacing: 0.05em; background: linear-gradient(90deg, #ffb020, #ff4b2b); color: #10161e; }
+.shop-card.deal { padding-top: 24px; }
+
+.bundle-list { display: flex; flex-direction: column; gap: 10px; }
+.bundle-card { display: flex; gap: 12px; align-items: center; padding: 10px; border-radius: 14px; background: var(--glass-2); border: 2px solid var(--line); text-align: left; }
+.bundle-card.on { border-color: #fff; }
+.bundle-card.owned { opacity: 0.75; }
+.b-items { display: grid; grid-template-columns: repeat(2, 54px); gap: 4px; flex: none; }
+.b-it { --rc: #b9c3cf; position: relative; width: 54px; height: 54px; border-radius: 10px; background: color-mix(in srgb, var(--rc) 22%, rgba(255, 255, 255, 0.05)); border: 1px solid color-mix(in srgb, var(--rc) 60%, transparent); display: flex; align-items: center; justify-content: center; overflow: hidden; }
+.b-it .art { height: 50px; display: flex; gap: 3px; align-items: center; }
+.b-it .art.ski i { width: 6px; height: 46px; border-radius: 3px; background-size: 100% 100%; display: block; }
+.b-it .art.board i { width: 13px; height: 46px; border-radius: 6px / 10px; background-size: 100% 100%; display: block; }
+.b-it .art.chip img { width: 46px; height: 46px; }
+.b-it em { position: absolute; right: 2px; bottom: 1px; font: 800 13px/1 var(--head); color: #8fe3a8; font-style: normal; }
+.b-info { display: flex; flex-direction: column; gap: 4px; }
+.b-info b { font: 800 17px/1.1 var(--head); }
+.b-info small { color: var(--mute); font-size: 12.5px; line-height: 1.3; }
+.bundle-card .price { font: 700 15px/1 var(--head); color: #ffd04d; display: flex; gap: 4px; align-items: center; flex-wrap: wrap; }
+.bundle-card .save { font-style: normal; color: #8fe3a8; font-size: 12.5px; margin-left: 6px; }
+
+.shop-detail { flex: none; border-top: 1px solid var(--line); padding-top: 10px; margin-top: 4px; }
+.shop-detail .note { margin: 0; }
+.shop-detail .d-head { display: flex; flex-direction: column; gap: 2px; }
+.shop-detail .d-head .rar { font: 800 11px/1 var(--head); letter-spacing: 0.08em; text-transform: uppercase; color: var(--mute); }
+.shop-detail .d-head b { font: italic 800 22px/1.05 var(--head); }
+.shop-detail .d-head small { color: var(--mute); font-size: 13px; line-height: 1.3; }
+.shop-detail .d-act { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; }
+.shop-detail .btn, .shop-link { padding: 11px 16px; border-radius: 12px; background: var(--glass-2); border: 1px solid var(--line); font: 800 15px/1 var(--head); letter-spacing: 0.02em; display: inline-flex; align-items: center; gap: 5px; min-height: 44px; }
+.shop-detail .btn.primary { background: linear-gradient(180deg, #ff6a3d, #ff4b2b); border-color: transparent; color: #fff; box-shadow: 0 6px 16px rgba(255, 75, 43, 0.35); }
+.shop-detail .btn.primary.poor { filter: grayscale(0.6) brightness(0.85); }
+.shop-detail .confirm { font: 700 15px/1 var(--head); display: inline-flex; gap: 4px; align-items: center; }
+.shop-detail .hint { color: #ffb020; font: 700 14px/1.2 var(--head); }
+.shop-detail .d-msg { margin: 8px 0 0; font-size: 13.5px; }
+.shop-detail .d-msg.ok { color: #8fe3a8; }
+.shop-detail .d-msg.bad { color: #ffd04d; }
+
+/* Inventar */
+.inv-filter { display: flex; gap: 6px; flex-wrap: wrap; margin: 0 0 8px; }
+.inv-filter button { --rc: #fff; padding: 6px 10px; border-radius: 999px; background: var(--glass-2); border: 1px solid var(--line); font: 700 13px/1 var(--head); display: inline-flex; align-items: center; gap: 5px; min-height: 32px; }
+.inv-filter button.on { background: #fff; color: #10161e; }
+.inv-filter .rdot { width: 9px; height: 9px; border-radius: 50%; background: var(--rc); display: inline-block; }
+.shop-grid.inv { grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); gap: 8px; }
+.shop-grid.inv .shop-card { min-height: 160px; }
+.shop-grid.inv .shop-card .art { height: 90px; }
+.shop-grid.inv .shop-card .art.ski i, .shop-grid.inv .shop-card .art.board i { height: 88px; }
+.shop-grid.inv .shop-card .art.chip img { width: 74px; height: 74px; }
+.new-count { font: 800 11px/1 var(--head); background: #ff4b2b; color: #fff; padding: 3px 7px; border-radius: 8px; vertical-align: 2px; margin-left: 6px; font-style: normal; }
+.shop-link { margin-top: 12px; width: 100%; justify-content: center; background: linear-gradient(90deg, rgba(255, 176, 32, 0.22), rgba(255, 75, 43, 0.22)); border-color: rgba(255, 176, 32, 0.55); }
+
+@media (max-width: 760px) {
+  .panel.side.shop-panel { width: min(560px, 100%); }
+  .shop-grid { grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); }
+}
+@media (max-height: 560px) {
+  .shop-grid.daily .shop-card.deal .art { height: 120px; }
+  .shop-grid.daily .shop-card.deal .art.chip img { width: 110px; height: 110px; }
+  .shop-grid.daily .shop-card.deal .art.ski i, .shop-grid.daily .shop-card.deal .art.board i { height: 116px; }
+  .shop-card { min-height: 150px; }
+  .shop-card .art { height: 80px; }
+  .shop-card .art.ski i, .shop-card .art.board i { height: 78px; }
+  .shop-card .art.chip img { width: 66px; height: 66px; }
+}

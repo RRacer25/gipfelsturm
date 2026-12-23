@@ -189,6 +189,14 @@ kbd { display: inline-block; min-width: 24px; padding: 2px 6px; margin-right: 4p
 .fin-grid b { font: italic 800 30px/1.1 var(--head); }
 .fin-best { margin: 6px 0 0; font: 700 20px/1.2 var(--head); color: var(--accent-2); }
 
+/* Niedrige Fenster (720p-Laptop, iPad quer): Menü kompakter, damit Logo und alle Knöpfe (Shop, Admin-Zentrale) passen */
+@media (max-height: 860px) {
+  .menu-nav { margin-top: 16px; gap: 6px; }
+  .menu-nav button { min-height: 44px; padding: 8px 18px; }
+  .menu-nav button.primary { min-height: 54px; }
+  .keys-hint { margin-top: 12px; }
+}
+
 @media (max-width: 760px), (max-height: 520px) {
   .menu-nav { margin-top: 14px; gap: 6px; }
   .menu-nav button { min-height: 44px; padding: 8px 16px; }

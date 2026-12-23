@@ -6,7 +6,7 @@
   "type": "module",
   "scripts": {
     "start": "node --no-warnings=ExperimentalWarning server/node.js",
-    "test": "node tests/run-tests.mjs && node --no-warnings=ExperimentalWarning --test tests/server.test.mjs",
+    "test": "node tests/run-tests.mjs && node --no-warnings=ExperimentalWarning --test tests/server.test.mjs tests/moderation.test.mjs tests/worker-moderation.test.mjs tests/sled.test.mjs tests/perf.test.mjs",
     "cf:dev": "wrangler dev",
     "cf:deploy": "wrangler deploy"
   },
