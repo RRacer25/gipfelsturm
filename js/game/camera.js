@@ -4,6 +4,9 @@
 
 import * as THREE from 'three';
 
+// Hilfsvektoren (keine Allokationen pro Bild)
+const _C = { want: new THREE.Vector3(), hv: new THREE.Vector3(), hdir: new THREE.Vector3(), tp: new THREE.Vector3(), tl: new THREE.Vector3() };
+
 export class ChaseCamera {
   constructor(camera, world) {
     this.camera = camera;
@@ -64,9 +67,9 @@ export class ChaseCamera {
     const sp = skier.speed;
     // Blickrichtung: Fahrtrichtung, bei wenig Tempo die Skirichtung
     if (skier.state !== 'crash') {
-      const want = new THREE.Vector3();
-      const hv = new THREE.Vector3(skier.vel.x, 0, skier.vel.z);
-      const hdir = new THREE.Vector3(Math.sin(skier.heading), 0, Math.cos(skier.heading));
+      const want = _C.want;
+      const hv = _C.hv.set(skier.vel.x, 0, skier.vel.z);
+      const hdir = _C.hdir.set(Math.sin(skier.heading), 0, Math.cos(skier.heading));
       const w = Math.min(1, hv.length() / 6);
       if (hv.lengthSq() > 0.01) hv.normalize();
       want.copy(hdir).multiplyScalar(1 - w).addScaledVector(hv, w);
@@ -77,7 +80,7 @@ export class ChaseCamera {
         this.dir.lerp(want, k).normalize();
       }
     }
-    const tp = new THREE.Vector3(), tl = new THREE.Vector3();
+    const tp = _C.tp.set(0, 0, 0), tl = _C.tl.set(0, 0, 0);
     const far = Math.min(1, sp / 36);
     // Abstand weich mit dem Tempo, in der Luft etwas weiter weg und höher (Landung sichtbar)
     const airT = skier.state === 'ride' && !skier.grounded && !skier.grind && skier.air.time > 0.25 ? 1 : 0;
@@ -142,11 +145,11 @@ export class ChaseCamera {
     const m = this.model;
     m.root.updateMatrixWorld(true);
     m.eye.getWorldPosition(this.egoPos);
-    const hv = new THREE.Vector3(skier.vel.x, 0, skier.vel.z);
-    const hdir = new THREE.Vector3(Math.sin(skier.heading), 0, Math.cos(skier.heading));
+    const hv = _C.hv.set(skier.vel.x, 0, skier.vel.z);
+    const hdir = _C.hdir.set(Math.sin(skier.heading), 0, Math.cos(skier.heading));
     const w = Math.min(1, hv.length() / 5);
     if (hv.lengthSq() > 0.01) hv.normalize();
-    const want = hdir.clone().multiplyScalar(1 - w).addScaledVector(hv, w);
+    const want = _C.want.copy(hdir).multiplyScalar(1 - w).addScaledVector(hv, w);
     // in der Luft dreht der Blick mit dem Körper (Spins sieht man), am Boden mit der Fahrtrichtung
     if (!skier.grounded && !skier.grind) want.set(Math.sin(skier.heading + skier.air.spin), 0, Math.cos(skier.heading + skier.air.spin));
     if (want.lengthSq() > 1e-4) {

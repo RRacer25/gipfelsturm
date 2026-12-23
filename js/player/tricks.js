@@ -117,7 +117,7 @@ export class TrickTracker {
     }
     const grab = (opts.grab || 0) >= 0.3 ? opts.grab : 0;
     if (small && !grab) return null;
-    const grabName = grab ? (opts.board ? (t.deg >= 180 ? 'Indy' : 'Melon') : t.flips ? 'Mute' : 'Japan') : '';
+    const grabName = grab ? opts.grabName || (opts.board ? (t.deg >= 180 ? 'Indy' : 'Melon') : t.flips ? 'Mute' : 'Japan') : '';
     const hasTrick = t.flips > 0 || t.deg >= 180 || grab > 0;
     const base = trickPoints(t) + this.airPoints() + (grab ? Math.round(120 + 250 * Math.min(2, grab)) : 0);
     if (base <= 0) return null;
@@ -141,7 +141,7 @@ export class TrickTracker {
     if (this.maxHeight > 5) labels.push('Big Air');
     if (opts.switch) labels.push('Switch');
     if (rep < 1) labels.push('Wiederholung');
-    const name = [t.name, grabName && `${grabName} Grab`].filter(Boolean).join(' + ');
+    const name = [t.name, grabName && (opts.grabName ? grabName : `${grabName} Grab`)].filter(Boolean).join(' + '); // eigene Namen (Schlitten) ohne „Grab“
     return {
       repeat: rep,
       name: name || (this.maxHeight > 5 ? 'Big Air' : 'Air'),

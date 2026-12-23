@@ -3,7 +3,11 @@
 // Eingaben kommen als neutrales Steuer-Objekt, damit später auch Netzwerk-Spieler dieselbe Klasse nutzen können.
 
 import * as THREE from 'three';
+
 import { TrickTracker } from './tricks.js';
+
+// Wiederverwendete Hilfsobjekte für animate() (keine Speicher-Allokationen pro Bild)
+const _A = { fh: new THREE.Vector3(), lh: new THREE.Vector3(), fwd: new THREE.Vector3(), left: new THREE.Vector3(), basis: new THREE.Matrix4(), q: new THREE.Quaternion(), qr: new THREE.Quaternion(), eu: new THREE.Euler(), c: new THREE.Vector3(), pose: {} };
 
 const G = 9.81;
 const STEP = 1 / 120;
@@ -912,8 +916,8 @@ export class Skier {
     const lv = this.lastVisVel || (this.lastVisVel = this.vel.clone());
     const acc = this.tmp.v.copy(this.vel).sub(lv).divideScalar(Math.max(dt, 1e-3));
     lv.copy(this.vel);
-    const fh = new THREE.Vector3(Math.sin(this.heading), 0, Math.cos(this.heading));
-    const lh = new THREE.Vector3(fh.z, 0, -fh.x);
+    const fh = _A.fh.set(Math.sin(this.heading), 0, Math.cos(this.heading));
+    const lh = _A.lh.set(fh.z, 0, -fh.x);
     const ok = this.grounded && this.state !== 'crash' && acc.lengthSq() < 2500;
     vis.accF = damp(vis.accF || 0, ok ? acc.dot(fh) : 0, 10, dt);
     vis.accL = damp(vis.accL || 0, ok ? acc.dot(lh) : 0, 10, dt);
@@ -933,7 +937,7 @@ export class Skier {
     const contact = this.contact || (this.contact = [{ dy: 0, pitch: 0 }, { dy: 0, pitch: 0 }]);
     if (onSnow) this.measureContact(dt);
     else for (const c of contact) { c.dy = damp(c.dy, 0, 10, dt); c.pitch = damp(c.pitch, 0, 10, dt); }
-    m.pose({
+    m.pose(Object.assign(_A.pose, {
       contact,
       groundLean: onSnow ? vis.roll * (this.model.equip === 'board' ? 0.8 : 1) : 0,
       crouch: vis.crouch,
@@ -955,7 +959,7 @@ export class Skier {
       speed: sp,
       grounded: this.grounded && this.state !== 'crash',
       grab: vis.grab,
-    });
+    }));
 
     if (this.state === 'crash') {
       root.position.copy(this.crash.pos);
@@ -969,31 +973,33 @@ export class Skier {
     else this.smoothNormal.lerp(this.air.up, Math.min(1, dt * 6)).normalize();
     const up = this.smoothNormal;
     let yaw = this.heading + (air ? this.air.spin : 0) + vis.yawOff + vis.brake * this.gear.brakeYaw * (input.steer >= 0 ? 1 : -1);
-    const fwd = new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw));
+    const fwd = _A.fwd.set(Math.sin(yaw), 0, Math.cos(yaw));
     fwd.addScaledVector(up, -fwd.dot(up)).normalize();
-    const left = new THREE.Vector3().crossVectors(up, fwd).normalize();
-    const basis = new THREE.Matrix4().makeBasis(left, up, fwd);
-    const q = new THREE.Quaternion().setFromRotationMatrix(basis);
+    const left = _A.left.crossVectors(up, fwd).normalize();
+    const basis = _A.basis.makeBasis(left, up, fwd);
+    const q = _A.q.setFromRotationMatrix(basis);
     const pitch = (air ? this.air.pitch : 0) + vis.pitchOff;
     // am Boden kippt nur der Körper (im Modell), nicht die Ski – sonst hebt die Kurvenlage die Ski vom Schnee
     const rootRoll = onSnow ? 0 : vis.roll;
-    const qr = new THREE.Quaternion().setFromEuler(new THREE.Euler(pitch, 0, rootRoll, 'XZY'));
+    const qr = _A.qr.setFromEuler(_A.eu.set(pitch, 0, rootRoll, 'XZY'));
     q.multiply(qr);
     root.quaternion.copy(q);
     // um den Körperschwerpunkt drehen
     const pivot = 0.85;
-    const c = new THREE.Vector3(0, pivot, 0).applyQuaternion(q);
+    const c = _A.c.set(0, pivot, 0).applyQuaternion(q);
     root.position.copy(this.pos).addScaledVector(up, pivot).sub(c);
   }
 
   // Positionen der Skienden für Schneespray
   skiTails(out) {
-    out.length = 0;
-    for (const sp of this.model.sprayPoints) {
-      const v = sp.local.clone();
-      sp.obj.localToWorld(v);
-      out.push(v);
+    // Vektoren im Puffer wiederverwenden (keine neuen Objekte pro Bild)
+    const pts = this.model.sprayPoints;
+    for (let i = 0; i < pts.length; i++) {
+      const v = out[i] || (out[i] = new THREE.Vector3());
+      v.copy(pts[i].local);
+      pts[i].obj.localToWorld(v);
     }
+    out.length = pts.length;
     return out;
   }
 }

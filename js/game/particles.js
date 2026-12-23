@@ -70,8 +70,10 @@ export class SnowSpray {
 
   update(dt) {
     const drag = Math.exp(-2.4 * dt);
+    let alive = 0;
     for (let i = 0; i < this.max; i++) {
       if (this.life[i] <= 0) { this.alpha[i] = 0; continue; }
+      alive++;
       this.life[i] -= dt;
       const k = i * 3;
       this.vel[k] *= drag; this.vel[k + 2] *= drag;
@@ -83,6 +85,11 @@ export class SnowSpray {
       this.alpha[i] = Math.max(0, f) * 0.85;
       this.size[i] *= 1 + dt * 0.9;
     }
+    // Leistung: ohne lebende Teilchen nichts hochladen (ein letztes Mal, damit alle Alphas 0 sind)
+    const idle = alive === 0 && this._idle;
+    this._idle = alive === 0;
+    this.points.visible = !idle;
+    if (idle) return;
     this.geo.attributes.position.needsUpdate = true;
     this.geo.attributes.aAlpha.needsUpdate = true;
     this.geo.attributes.aSize.needsUpdate = true;

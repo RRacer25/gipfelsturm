@@ -6,6 +6,8 @@ import { clamp, smoothstep, Noise2D } from './noise.js';
 import { iceAt } from './world.js';
 
 const CHUNK = 64; // Zellen pro Kachel
+const INDEX_CACHE = new Map(); // (cols, rows) → Indexliste
+const byDist = (a, b) => a.d - b.d;
 
 export class TerrainRenderer {
   constructor(world, scene, quality) {
@@ -132,14 +134,25 @@ export class TerrainRenderer {
     };
     let v = 0;
     for (let b = 0; b < rows; b++) for (let a = 0; a < cols; a++) setV(v++, ri(a), rj(b), 0);
-    const idx = [];
-    for (let b = 0; b < rows - 1; b++) {
+    // Indexliste hängt nur von cols/rows ab → einmal erzeugen und wiederverwenden (keine Ruckler beim Nachladen)
+    const ikey = cols * 4096 + rows;
+    const cached = INDEX_CACHE.get(ikey);
+    const idx = cached ? null : [];
+    if (cached) {
+      // nur die Schürzen-Vertices setzen (gleiche Reihenfolge wie unten)
+      const skirt = 2 + step * 2.5;
+      for (let a = 0; a < cols; a++) setV(v++, ri(a), rj(0), -skirt);
+      for (let b = 1; b < rows; b++) setV(v++, ri(cols - 1), rj(b), -skirt);
+      for (let a = cols - 2; a >= 0; a--) setV(v++, ri(a), rj(rows - 1), -skirt);
+      for (let b = rows - 2; b >= 1; b--) setV(v++, ri(0), rj(b), -skirt);
+    } else for (let b = 0; b < rows - 1; b++) {
       for (let a = 0; a < cols - 1; a++) {
         const p0 = b * cols + a, p1 = p0 + 1, p2 = p0 + cols, p3 = p2 + 1;
         idx.push(p0, p2, p1, p1, p2, p3);
       }
     }
     // Schürzen gegen Risse zwischen Detailstufen
+    if (!cached) {
     const skirt = 2 + step * 2.5;
     const border = [];
     for (let a = 0; a < cols; a++) border.push([a, 0]);
@@ -154,12 +167,15 @@ export class TerrainRenderer {
       const s0 = start + q, s1 = start + ((q + 1) % border.length);
       idx.push(t0, t1, s0, s0, t1, s1, t0, s0, t1, s0, s1, t1);
     }
+    INDEX_CACHE.set(ikey, v > 65535 ? new Uint32Array(idx) : new Uint16Array(idx));
+    }
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(pos.subarray(0, v * 3), 3));
     geo.setAttribute('normal', new THREE.BufferAttribute(nor.subarray(0, v * 3), 3));
     geo.setAttribute('color', new THREE.BufferAttribute(col.subarray(0, v * 3), 3));
     geo.setAttribute('aTrack', new THREE.BufferAttribute(trk.subarray(0, v * 3), 3));
-    geo.setIndex(idx);
+    const ia = INDEX_CACHE.get(ikey);
+    geo.setIndex(new THREE.BufferAttribute(ia, 1));
     geo.computeBoundingSphere();
     const mesh = new THREE.Mesh(geo, this.material);
     mesh.receiveShadow = true;
@@ -172,9 +188,14 @@ export class TerrainRenderer {
   update(camPos, budget = 3) {
     const q = this.quality;
     let built = 0;
-    const order = this.chunks
-      .map((c) => ({ c, d: Math.max(0, Math.hypot(c.cx - camPos.x, c.cz - camPos.z) - c.radius) }))
-      .sort((a, b) => a.d - b.d);
+    // Leistung: nur neu bewerten, wenn sich die Kamera merklich bewegt hat oder noch Kacheln fehlen
+    // (vorher: jedes Bild neue Objekte + Sortierung für alle Kacheln)
+    const lp = this._lastCam || (this._lastCam = { x: Infinity, z: Infinity, pending: true, q: null });
+    if (!lp.pending && lp.q === q && lp.vd === q.viewDist && Math.abs(camPos.x - lp.x) + Math.abs(camPos.z - lp.z) < 3) return 0;
+    lp.x = camPos.x; lp.z = camPos.z; lp.q = q; lp.vd = q.viewDist; lp.pending = false;
+    const order = this._order || (this._order = this.chunks.map((c) => ({ c, d: 0 })));
+    for (const o of order) o.d = Math.max(0, Math.hypot(o.c.cx - camPos.x, o.c.cz - camPos.z) - o.c.radius);
+    order.sort(byDist);
     for (const { c, d } of order) {
       let want = d < q.lod0 ? 0 : d < q.lod1 ? 1 : 2;
       if (d > q.viewDist) want = -1;
@@ -182,6 +203,7 @@ export class TerrainRenderer {
       if (want >= 0 && !c.meshes[want]) {
         if (built >= budget) {
           // vorhandene gröbere Stufe weiterverwenden
+          lp.pending = true;
           continue;
         }
         c.meshes[want] = this.buildChunk(c, want);

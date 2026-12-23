@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { Noise2D, mulberry32, clamp, smoothstep, lerp } from './noise.js';
 import { rampProfile, rampTaper } from './world.js';
 import { PisteProps } from './props.js';
+import { addTiled } from '../core/perf.js';
 
 const TILE = 160; // Kachelgröße für instanzierte Bäume
 
@@ -131,6 +132,13 @@ export class Scenery {
       const near = d < this.quality.treeHiDist;
       for (const m of t.hi) m.visible = vis && near;
       for (const m of t.lo) m.visible = vis && !near;
+    }
+    // ferne Großkacheln: ein InstancedMesh statt vieler (nur wenn alle Teilkacheln niedrig und sichtbar sind)
+    if (this.treeSupers) for (const sp of this.treeSupers) {
+      const dc = Math.hypot(sp.cx - camPos.x, sp.cz - camPos.z);
+      const on = dc - sp.r > this.quality.treeHiDist && dc + sp.r < this.quality.viewDist;
+      if (on) for (const t of sp.tiles) for (const m of t.lo) m.visible = false;
+      if (on !== sp.on) { sp.on = on; for (const m of sp.lo) m.visible = on; }
     }
     for (const a of this.animated) a(dt, this.time);
   }
@@ -327,6 +335,42 @@ export class Scenery {
       }
       this.tiles.push(tile);
     }
+    this.buildTreeSupers(geoLo, mat);
+  }
+
+  // Leistung: ferne Bäume in Großkacheln (2×2 Kacheln) zusammenfassen – ein Draw Call statt bis zu vier.
+  // Nur wenn alle Kacheln einer Großkachel weit weg (niedrige Detailstufe) und in Sichtweite sind.
+  buildTreeSupers(geoLo, mat) {
+    this.treeSupers = [];
+    const S = 2;
+    const groups = new Map();
+    for (const t of this.tiles) {
+      const key = Math.floor(t.cx / (TILE * S)) * 1000 + Math.floor(t.cz / (TILE * S));
+      let g = groups.get(key);
+      if (!g) groups.set(key, (g = []));
+      g.push(t);
+    }
+    for (const tiles of groups.values()) {
+      if (tiles.length < 2) continue;
+      const sup = { tiles, lo: [], cx: 0, cz: 0, r: 0, on: false };
+      for (const t of tiles) { sup.cx += t.cx / tiles.length; sup.cz += t.cz / tiles.length; }
+      for (const t of tiles) sup.r = Math.max(sup.r, Math.hypot(t.cx - sup.cx, t.cz - sup.cz) + TILE * 0.71);
+      for (let v = 0; v < geoLo.length; v++) {
+        const parts = [];
+        for (const t of tiles) for (const m of t.lo) if (m.geometry === geoLo[v]) parts.push(m);
+        if (parts.length < 2) continue;
+        const n = parts.reduce((a, m) => a + m.count, 0);
+        const im = new THREE.InstancedMesh(geoLo[v], mat, n);
+        let o = 0;
+        for (const m of parts) { im.instanceMatrix.array.set(m.instanceMatrix.array.subarray(0, m.count * 16), o * 16); o += m.count; }
+        im.computeBoundingSphere();
+        im.visible = false;
+        im.userData.treeSuper = true;
+        this.group.add(im);
+        sup.lo.push(im);
+      }
+      if (sup.lo.length) this.treeSupers.push(sup);
+    }
   }
 
   cellIndex(x, z) {
@@ -426,8 +470,7 @@ export class Scenery {
       });
       im.castShadow = this.quality.shadows;
       im.receiveShadow = true;
-      im.computeBoundingSphere();
-      this.group.add(im);
+      addTiled(this.group, im); // gekachelt: Culling für Bild und Schattenkarte
     });
   }
 
@@ -496,14 +539,15 @@ export class Scenery {
         bar.position.copy(mid);
         bar.rotation.set(Math.PI / 2 + pitch, yaw, 0, 'YXZ');
         grp.add(bar);
+        // Pfosten eines Rails zu einem Mesh zusammengefasst (ein Draw Call statt einer pro Pfosten)
+        const posts = [];
         for (let d = 0.6; d < r.len; d += 3) {
           const x = r.x0 + r.dx * d, z = r.z0 + r.dz * d;
           const top = r.y0 + (dy * d) / r.len;
           const g = w.surface(x, z);
-          const p = new THREE.Mesh(new THREE.BoxGeometry(0.12, top - g, 0.12), post);
-          p.position.set(x, (top + g) / 2, z);
-          grp.add(p);
+          posts.push(new THREE.BoxGeometry(0.12, top - g, 0.12).translate(x, (top + g) / 2, z));
         }
+        if (posts.length) grp.add(new THREE.Mesh(posts.length > 1 ? mergeGeometries(posts) : posts[0], post));
       }
       // Einstiegsrampe (nur am ersten Stück eines verketteten Rails)
       if (r.chained) {
@@ -746,7 +790,17 @@ export class Scenery {
     this.group.add(im);
     const m4 = new THREE.Matrix4(), qt = new THREE.Quaternion(), one = new THREE.Vector3(1, 1, 1), tmp = new THREE.Vector3();
     // Sessel hängen direkt am sichtbaren Seil (vorher eigener Durchhang -> schwebten unter dem Seil)
-    const sample = (curve, f, out) => curve.getPoint(clamp(f, 0, 1), out);
+    // Seilkurve einmal vorab abtasten (curve.getPoint pro Bild und Sessel erzeugte viel Speichermüll)
+    const LUT = 512;
+    const luts = curves.map((cv) => {
+      const a = new Float32Array((LUT + 1) * 3), v = new THREE.Vector3();
+      for (let i = 0; i <= LUT; i++) { cv.getPoint(i / LUT, v); a[i * 3] = v.x; a[i * 3 + 1] = v.y; a[i * 3 + 2] = v.z; }
+      return a;
+    });
+    const sample = (side, f, out) => {
+      const x = clamp(f, 0, 1) * LUT, i = Math.min(LUT - 1, Math.floor(x)), t = x - i, a = luts[side], k = i * 3;
+      return out.set(a[k] + (a[k + 3] - a[k]) * t, a[k + 1] + (a[k + 4] - a[k + 1]) * t, a[k + 2] + (a[k + 5] - a[k + 2]) * t);
+    };
     const up = new THREE.Vector3(0, 1, 0);
     this.animated.push((dt, time) => {
       let k = 0;
@@ -755,7 +809,7 @@ export class Scenery {
         for (let c = 0; c < chairsPerSide; c++) {
           let f = (c / chairsPerSide + time * (2.2 / dist)) % 1;
           if (side) f = 1 - f;
-          sample(curves[side], f, tmp);
+          sample(side, f, tmp);
           im.setMatrixAt(k++, m4.compose(tmp, qt, one));
         }
       }

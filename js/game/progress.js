@@ -105,7 +105,8 @@ export class Progress {
 
   // Inventar: Sponsor-Skins tauchen erst auf, wenn man sie besitzt (keine gesperrten Vorschauen)
   inventorySkins() {
-    return SKINS.filter((sk) => !sk.sponsor || this.skinOwned(sk.id));
+    // Shop-Skins ebenso: die gibt es im Shop, im Inventar stehen nur gekaufte
+    return SKINS.filter((sk) => !(sk.sponsor || sk.shop) || this.skinOwned(sk.id));
   }
 
   // Sponsor-Outfits (nur über Verträge, nie zu kaufen)

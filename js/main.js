@@ -26,6 +26,11 @@ import { GhostRecorder, GhostPlayer } from './game/ghost.js';
 import { Progress, MODES, MEDAL_LABEL } from './game/progress.js';
 import { Sponsors } from './game/sponsors.js';
 import { updateSponsorBanner } from './game/sponsor-banner.js';
+import { prepareScene, perfFrame } from './core/perf.js';
+import { AdminFx } from './game/admin-fx.js';
+import { ShopRuntime } from './game/shop-runtime.js';
+import { sanitizeLook } from './game/shop.js';
+import { RescueController } from './vehicles/rescue.js';
 
 const QUALITY_LABEL = { perfect: 'Perfect!', clean: 'Good', sketchy: 'Bad' };
 
@@ -33,7 +38,8 @@ class Game {
   constructor() {
     this.tracks = TRACKS;
     this.settings = { ...defaultSettings(), ...store.get('settings', {}) };
-    this.look = upgradeLook(store.get('look', {}));
+    this.look = sanitizeLook(upgradeLook(store.get('look', {}))); // Shop-Sachen, die man nicht besitzt, fallen weg
+    this.shop = new ShopRuntime(this);
     this.playerName = account.current?.nick || store.get('name', '');
     this.board = new LocalLeaderboard();
     this.trackDef = trackById(store.get('track', TRACKS[0].id));
@@ -53,11 +59,15 @@ class Game {
     this.nearBuf = [];
     // Admin-Werkzeuge (nur Owner, Taste Y). Fahrten mit aktiven Cheats kommen nicht in die Bestenlisten.
     this.cheats = { fly: false, god: false, speed: 1, gravity: 1, jump: 1, turn: 1, slowmo: false, infBoost: false, size: 1, freezeAva: false };
+    // Spaß-Werkzeuge (Unsichtbar, Wetter, Feuerwerk, Fotomodus …): js/game/admin-fx.js
+    this.adminFx = new AdminFx(this);
+    // Owner-Fahrzeug Bergrettung (Taste F), Freigabe nur über den Server: js/vehicles/rescue.js
+    this.rescue = new RescueController(this);
   }
 
   cheatsActive() {
     const c = this.cheats;
-    return c.fly || c.god || c.speed !== 1 || c.gravity !== 1 || c.jump !== 1 || c.slowmo || c.infBoost || c.size !== 1 || c.freezeAva;
+    return c.fly || c.god || c.speed !== 1 || c.gravity !== 1 || c.jump !== 1 || c.slowmo || c.infBoost || c.size !== 1 || c.freezeAva || !!this.adminFx?.cheating() || !!this.rescue?.active;
   }
 
   canAdmin() {
@@ -104,6 +114,8 @@ class Game {
     if (account.needsAuthPrompt()) this.ui.openAuth('login');
     else this.ui.show('menu');
     this.loop();
+    // Durchsagen, Wartung, Verwarnungen (Server-Status regelmäßig abfragen)
+    import('./ui/notices.js').then((m) => m.startNotices(this)).catch((e) => console.warn('Status', e));
   }
 
   setupRenderer() {
@@ -129,6 +141,7 @@ class Game {
     this.camera.updateProjectionMatrix();
     const h = innerHeight * pr;
     this.spray?.setViewport(h);
+    this.shop?.resize(h);
     this.snowfall?.setViewport(h);
   }
 
@@ -185,6 +198,7 @@ class Game {
     this.ghost = new GhostPlayer(scene, this.look);
     this.skiTracks = new SkiTracks(scene, this.world);
     this.spray = new SnowSpray(scene, Math.round(900 * q.particles));
+    this.shop.build(scene, q);
     this.spray.density = q.particles;
     this.snowfall = q.snowfall ? new Snowfall(scene, q.snowfall) : null;
     this.chase = new ChaseCamera(this.camera, this.world);
@@ -209,6 +223,7 @@ class Game {
       if (n % 4 === 0) { this.ui.progress(0.9 + Math.min(0.08, n * 0.002), 'Gelände wird gerendert'); await frame(); }
     }
     this.ui.buildProgress(this.world.checkpoints, this.world.endless ? 1 : this.world.finish.progress);
+    prepareScene(this); // Leistung: Materialvarianten, Schatten-Tiefenmaterialien, automatische Qualität
     this.renderer.compile(scene, this.camera);
     this.ui.progress(1, 'Fertig');
     await frame();
@@ -241,8 +256,9 @@ class Game {
       this.audio.silenceRide();
     }
     this.gearShow?.setVisible(id === 'inventory');
-    if (id === 'menu' || id === 'rider' || id === 'inventory' || id === 'sponsors') this.syncSponsorGear();
-    if (id === 'rider' || id === 'inventory') {
+    this.shop?.screen(id);
+    if (id === 'menu' || id === 'rider' || id === 'inventory' || id === 'sponsors' || id === 'shop') this.syncSponsorGear();
+    if (id === 'rider' || id === 'inventory' || id === 'shop') {
       this.mode = 'rider';
       this.placeAtStart();
     }
@@ -535,9 +551,11 @@ class Game {
   frame(realDt) {
     if (this.mode === 'loading') return;
     // Zeitlupe (Admin) verlangsamt die Spielwelt, nicht die Bildrate
-    const dt = this.cheats.slowmo && (this.mode === 'play' || this.mode === 'finished') ? realDt * 0.35 : realDt;
+    const dt = this.cheats.slowmo && (this.mode === 'play' || this.mode === 'finished') ? realDt * (this.adminFx?.timeScale() ?? 0.35) : realDt;
     const c = this.input.poll();
     const sk = this.skier;
+    this.rescue.frame(dt);
+    const sled = this.rescue.active;
     this.fps.frames++;
     this.fps.t += realDt;
     if (this.fps.t >= 0.5) {
@@ -554,7 +572,7 @@ class Game {
       sk.animate(dt, NO_INPUT);
     } else if (this.mode === 'rider') {
       sk.animate(dt, NO_INPUT);
-      if (this.ui.current === 'inventory') this.gearShow.update(dt, this.camera, this.model.root, this.look, SkierModel.envMap);
+      if (this.shop.rider(dt)) { /* Shop: Vorschau-Kamera */ } else if (this.ui.current === 'inventory') this.gearShow.update(dt, this.camera, this.model.root, this.look, SkierModel.envMap);
       else this.showcase.update(dt, sk.pos);
     } else if (this.mode === 'countdown') {
       this.race.countdown -= dt;
@@ -564,7 +582,8 @@ class Game {
         if (n > 0) { this.ui.countdown(String(n)); this.audio.countdown(false); }
         else { this.ui.countdown('LOS!'); this.audio.countdown(true); }
       }
-      sk.update(dt, c);
+      if (this.rescue.active) this.rescue.update(dt, c); // Bergrettung: steht mit Bremse am Start
+      else sk.update(dt, c);
       this.live.update(dt, null, null);
       if (this.race.countdown <= 0.2) {
         this.mode = 'play';
@@ -572,17 +591,21 @@ class Game {
         setTimeout(() => this.ui.countdown(''), 700);
       }
       this.chase.update(dt, sk);
-    } else if (this.mode === 'play' || this.mode === 'finished') {
-      if (this.mode === 'play') this.updateBoost(dt, c);
+    } else if ((this.mode === 'play' || this.mode === 'finished') && !this.cheats.freeze) {
+      if (this.mode === 'play' && !sled) this.updateBoost(dt, c);
       else sk.boosting = false;
-      sk.update(dt, c);
+      if (sled) this.rescue.update(dt, c);
+      else sk.update(dt, c);
       if (this.mode === 'play') this.updateRace(dt);
       else if (this.race?.mode === 'avalanche') this.avalanche.update(dt, this.race.lastLoc?.progress ?? 0);
       this.live.update(dt, sk, this.race?.lastLoc);
       this.chase.boostFov += ((sk.boosting ? 5 : 0) - this.chase.boostFov) * Math.min(1, dt * 4);
       this.chase.update(dt, sk);
-      this.emitSpray(dt, c);
-      this.skiTracks.update(sk);
+      if (!this.rescue.active) {
+        this.emitSpray(dt, c);
+        this.skiTracks.update(sk);
+        this.shop.ride(dt, sk);
+      }
       if (sk.boosting) this.emitBoost(dt);
     } else if (this.mode === 'paused') {
       // nichts bewegen
@@ -598,10 +621,11 @@ class Game {
     if (this.mode !== 'paused') {
       this.scenery.update(dt, cam, this.mode === 'play' || this.mode === 'finished' || this.mode === 'countdown' ? sk.pos : cam);
       this.spray.update(dt);
+      this.shop.update(dt);
       this.snowfall?.update(dt, cam);
     }
     const riding = this.mode === 'play' || this.mode === 'finished';
-    if (riding) {
+    if (riding && !this.rescue.active) {
       this.audio.ride({ speed: sk.speed, contact: sk.grounded && sk.state !== 'crash' && !sk.grind ? 1 : 0, skid: sk.skid || 0, active: true, powder: 1 - (sk.surf?.piste ?? 1), ice: sk.surf?.ice || 0, edge: sk.edge || 0, air: !sk.grounded && sk.state === 'ride' && !sk.grind });
     }
     if (this.race && (riding || this.mode === 'countdown')) {
@@ -668,12 +692,15 @@ class Game {
     }
     else { this.ui.speedFx(0, false); this.ui.avaFx(0); }
     this.ui.tick(dt);
+    this.adminFx?.update(realDt);
+    perfFrame(this, realDt);
     this.renderer.render(this.scene, this.camera);
   }
 
   // Dynamische Auflösung: bei zu wenig FPS Pixel sparen, bei Reserve wieder hochgehen
+  // (ersetzt durch die automatische Qualität in core/perf.js – perfFrame)
   adaptResolution() {
-    if (this.mode !== 'play' || document.hidden) return;
+    if (this.governor || this.mode !== 'play' || document.hidden) return;
     const f = this.fps.value;
     this.dynScale = this.dynScale || 1;
     this.slowCount = f < 42 ? (this.slowCount || 0) + 1 : 0;
@@ -808,7 +835,7 @@ class Game {
       if (loc.path === f.path && prev.s < f.s && loc.s >= f.s && loc.edge < 10) this.finishRun('finish');
     }
     // Abseits der Strecke
-    const off = !this.cheats.fly && (!loc || loc.edge > 45);
+    const off = !this.cheats.fly && !this.rescue.active && (!loc || loc.edge > 45);
     r.offTimer = off ? r.offTimer + dt : 0;
     if (off && r.offTimer > 1) this.ui.toast('Zurück zur Piste', r.mode === 'avalanche' ? 'Die Lawine kommt!' : 'R bringt dich zum letzten Checkpoint', 0.3);
     if (off && (!loc || loc.edge > 130)) {
@@ -960,9 +987,9 @@ class Game {
     }
     // Online-Bestenliste (nur mit Konto)
     let online = null;
-    if (r.mode === 'race' && reached) online = account.submitScore({ track: track.id, mode: 'race', time: shown, score, medal: ev.medal });
-    else if (r.mode === 'tricks') online = account.submitScore({ track: track.id, mode: 'tricks', time: r.time, score });
-    else if (r.mode === 'avalanche') online = account.submitScore({ track: track.id, mode: 'avalanche', time: r.time, score, dist: res.dist, escaped: reached });
+    if (r.mode === 'race' && reached) online = account.submitScore({ track: track.id, topSpeed: r.maxSpeed, mode: 'race', time: shown, score, medal: ev.medal });
+    else if (r.mode === 'tricks') online = account.submitScore({ track: track.id, topSpeed: r.maxSpeed, mode: 'tricks', time: r.time, score });
+    else if (r.mode === 'avalanche') online = account.submitScore({ track: track.id, topSpeed: r.maxSpeed, mode: 'avalanche', time: r.time, score, dist: res.dist, escaped: reached });
     setTimeout(() => {
       if (this.mode !== 'finished') return;
       this.ui.countdown('');

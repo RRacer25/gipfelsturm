@@ -4,6 +4,7 @@ import { config } from './config.js';
 import * as auth from './auth.js';
 import { q, tx } from './db.js';
 import * as owner from './owner.js';
+import * as mod from './moderation.js';
 
 const MAX_SAVE = 200_000; // Zeichen; Spielstand ohne Geister ist deutlich kleiner
 const MODES = ['race', 'tricks', 'avalanche'];
@@ -85,7 +86,15 @@ function submitScore(acc, b) {
     created_at: now(),
   };
   if (mode === 'race' && e.time < 20) throw bad('Ungültige Zeit.');
+  // Fahrten mit Admin-Werkzeugen oder dem Owner-Fahrzeug zählen nie
+  if (b.cheated || b.vehicle || b.equip === 'sled') throw bad('Admin-Fahrten werden nicht gewertet.'); // Bergrettung zählt nie
+  // Wartungsmodus, Fahrtenzähler, Verdachtsprüfung (unmögliche Zeiten/Tempo → Prüfliste statt Bestenliste)
+  mod.assertSubmitsOpen();
+  const topSpeed = b.topSpeed == null ? NaN : Number(b.topSpeed);
   return tx(() => {
+    mod.countRun(acc);
+    const why = mod.suspicion(board, mode, e, topSpeed);
+    if (why) { mod.holdRun(acc, board, e, topSpeed, why); return { improved: false, rank: null, held: true }; }
     const prev = q('SELECT * FROM scores WHERE account_id = ? AND board = ?').get(acc.id, board);
     const improved = better(mode, e, prev);
     if (improved) {
@@ -95,6 +104,16 @@ function submitScore(acc, b) {
     const best = improved ? e : prev;
     return { improved, rank: rankOf(board, mode, best) };
   });
+}
+
+// Freigegebene (zurückgehaltene) Fahrt nachträglich eintragen, falls sie besser ist
+function insertHeld(a, f) {
+  const mode = f.board.split(':')[1];
+  const e = { time: f.time, score: f.score, dist: f.dist, escaped: f.escaped, medal: f.medal, created_at: f.created_at };
+  const prev = q('SELECT * FROM scores WHERE account_id = ? AND board = ?').get(a.id, f.board);
+  if (!better(mode, e, prev)) return;
+  q('INSERT INTO scores (account_id, board, time, score, dist, escaped, medal, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(account_id, board) DO UPDATE SET time = excluded.time, score = excluded.score, dist = excluded.dist, escaped = excluded.escaped, medal = excluded.medal, created_at = excluded.created_at')
+    .run(a.id, f.board, e.time, e.score, e.dist, e.escaped, e.medal, e.created_at);
 }
 
 const entry = (r, rank, meId) => ({ rank, nick: r.nick, verified: !!r.verified, time: r.time, score: r.score, dist: r.dist, escaped: !!r.escaped, medal: r.medal, date: r.created_at, me: r.account_id === meId });
@@ -151,6 +170,32 @@ O('POST', 'delete', ({ acc, b }) => owner.deleteAccount(acc, b.id, b.confirm));
 O('POST', 'role', ({ acc, b }) => owner.setRole(acc, b.id, b.role));
 O('POST', 'verify', ({ acc, b }) => owner.setVerified(acc, b.id, !!b.on));
 O('GET', 'audit', () => owner.auditLog());
+// Bergrettung (Owner-Fahrzeug): nur das angemeldete Owner-Konto bekommt die Freigabe, alle anderen sehen 404
+O('POST', 'rescue', ({ acc }) => owner.callRescue(acc));
+// Status für alle: Durchsage, Wartung; angemeldet zusätzlich eigene Verwarnungen/Stummschaltung
+route('GET', '/api/status', ({ acc }) => mod.status(acc), false);
+route('POST', '/api/status/ack', ({ acc, b }) => mod.ackNotices(acc, b.ids));
+route('POST', '/api/report', ({ acc, b }) => mod.report(acc, boardKey(b.track, String(b.mode || '')), b.nick, b.reason));
+// Moderation: Owner und Moderatoren. Jede Route prüft serverseitig das Recht (Nicht-Team: 404, fehlendes Recht: 403).
+const M = (method, name, perm, fn) => route(method, `/api/mod/${name}`, (ctx) => { mod.assertPerm(ctx.acc, perm); return fn(ctx); });
+const P = (url, k) => url.searchParams.get(k);
+M('GET', 'me', 'view', ({ acc }) => ({ role: mod.levelOf(acc) === 2 ? 'owner' : 'mod', perms: mod.permsOf(acc), modMaxBanMin: mod.MOD_MAX_BAN_MIN }));
+M('GET', 'overview', 'view', () => mod.overview());
+M('GET', 'players', 'view', ({ url }) => mod.players(P(url, 'q'), P(url, 'filter'), P(url, 'page')));
+M('GET', 'player', 'view', ({ acc, url }) => mod.player(acc, Number(P(url, 'id'))));
+M('POST', 'warn', 'warn', ({ acc, b }) => mod.warn(acc, b.id, b.message));
+M('POST', 'ban', 'ban', ({ acc, b }) => mod.ban(acc, b.id, b.minutes, b.reason));
+M('POST', 'unban', 'unban', ({ acc, b }) => mod.unban(acc, b.id));
+M('POST', 'mute', 'mute', ({ acc, b }) => mod.mute(acc, b.id, b.minutes, b.reason));
+M('POST', 'rename', 'rename', ({ acc, b }) => mod.rename(acc, b.id));
+M('POST', 'score-remove', 'scores', ({ acc, b }) => mod.removeScores(acc, b.id, b.board, b.reason, !!b.all));
+M('GET', 'flags', 'flags', ({ url }) => mod.flagList(P(url, 'status') || 'open'));
+M('POST', 'flag', 'flags', ({ acc, b }) => tx(() => mod.resolveFlag(acc, b.id, String(b.action || ''), insertHeld)));
+M('POST', 'flags-clear', 'flags', ({ acc }) => mod.clearReports(acc));
+M('GET', 'audit', 'audit', ({ url }) => mod.auditLog({ actor: P(url, 'actor'), action: P(url, 'action'), target: P(url, 'target'), since: P(url, 'since'), limit: P(url, 'limit') }));
+M('POST', 'role', 'role', ({ acc, b }) => mod.setRole(acc, b.id, b.role));
+M('POST', 'broadcast', 'broadcast', ({ acc, b }) => mod.setBroadcast(acc, b));
+M('POST', 'maintenance', 'maintenance', ({ acc, b }) => mod.setMaintenance(acc, !!b.on, b.text));
 route('GET', '/api/board', ({ acc, url }) => listBoard(acc, url.searchParams.get('track'), url.searchParams.get('mode')), false);
 
 // CORS: die GitHub-Pages-Version ruft die API von einer anderen Adresse auf.
@@ -173,6 +218,7 @@ export async function dispatch(req) {
     if (!r) throw notFound('Unbekannter Endpunkt.');
     const h = req.headers.authorization || '';
     const token = h.startsWith('Bearer ') ? h.slice(7) : null;
+    mod.housekeeping();
     const acc = auth.accountFromToken(token);
     if (r.needAuth && !acc) throw new HttpError(401, 'Bitte neu anmelden.');
     const b = req.method === 'POST' ? parseBody(await req.bodyText()) : {};

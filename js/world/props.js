@@ -4,6 +4,7 @@
 
 import * as THREE from 'three';
 import { mulberry32 } from './noise.js';
+import { addTiled } from '../core/perf.js';
 
 const DIFF = { blau: '#1e6ad6', rot: '#d7262e', schwarz: '#151515' };
 const lin = (hex) => { const c = new THREE.Color(hex); return [c.r, c.g, c.b]; };
@@ -67,9 +68,8 @@ class Batch {
     im.instanceMatrix.array.set(this.mats);
     if (this.cols.length === n * 3) im.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(this.cols), 3);
     im.castShadow = this.shadow;
-    im.computeBoundingSphere();
-    group.add(im);
-    return im;
+    // in Kacheln teilen, damit nur sichtbare/nahe Teile gezeichnet werden (Leistung)
+    return addTiled(group, im);
   }
 }
 

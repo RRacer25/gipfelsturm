@@ -9,6 +9,9 @@ import { DEFAULT_LOOK } from '../player/skier-model.js';
 import { HAIR_COLORS } from '../player/hair.js';
 import { renderSponsors, updateHudSponsor, menuSponsorText, sponsorFinishHtml } from './sponsors-ui.js';
 import { outfitChipUrl } from '../player/sponsor-outfit.js';
+import { renderShop, renderInventoryItems } from './shop-ui.js';
+import { sledInventory } from '../vehicles/sled-ui.js';
+import { gearKind } from '../player/gear.js';
 
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -142,6 +145,7 @@ export class UI {
     if (id === 'tracks') this.renderTracks();
     if (id === 'rider') this.renderRider();
     if (id === 'inventory') this.renderInventory();
+    if (id === 'shop') renderShop(this);
     if (id === 'sponsors') renderSponsors(this);
     if (id === 'board') {
       for (const x of $('#boardTabs').children) x.classList.toggle('on', x.dataset.by === 'time');
@@ -181,17 +185,17 @@ export class UI {
       </div>`;
     $('#keysHint').style.display = this.game.touchEnabled() ? 'none' : '';
     this.renderChip();
-    // Owner-Knopf nur für das Owner-Konto
+    // Admin-Zentrale nur für das Team (Owner/Moderatoren; der Server prüft jede Aktion)
     let ob = document.getElementById('ownerBtn');
-    if (account.isOwner && account.online && !ob) {
+    if (account.isStaff && account.online && !ob) {
       ob = document.createElement('button');
       ob.id = 'ownerBtn';
       ob.className = 'owner-btn';
       ob.dataset.go = 'owner';
-      ob.innerHTML = '<b>Owner-Panel</b><small>nur für dich</small>';
+      ob.innerHTML = account.isOwner ? '<b>Admin-Zentrale</b><small>Owner</small>' : '<b>Moderation</b><small>Team</small>';
       document.querySelector('#menu .menu-nav').appendChild(ob);
     }
-    if (ob && !(account.isOwner && account.online)) ob.remove();
+    if (ob && !(account.isStaff && account.online)) ob.remove();
     $('#menuWallet').innerHTML = `${coin(this.game.progress.coins)} &nbsp;·&nbsp; <span class="stars-inline">★</span> ${this.game.progress.totalStars()}`;
   }
 
@@ -345,7 +349,7 @@ export class UI {
   renderInventory() {
     const g = this.game;
     const pr = g.progress;
-    const equip = g.look.equip === 'board' ? 'board' : 'ski';
+    const equip = gearKind(g.look); // Bergrettung: Skins für das Gerät ohne Schlitten
     $('#invWallet').innerHTML = `${coin(pr.coins)} · <span class="stars-inline">★</span> ${pr.totalStars()}`;
     const icon = {
       ski: '<svg viewBox="0 0 40 40"><path d="M12 4c2 0 2.5 2 2.5 4L15 36h-4l.5-28c0-2 .5-4 .5-4z M28 4c-2 0-2.5 2-2.5 4L25 36h4l-.5-28c0-2-.5-4-.5-4z" fill="currentColor"/></svg>',
@@ -359,6 +363,7 @@ export class UI {
         this.renderInventory();
       };
     }
+    sledInventory(this); // Owner: dritte Ausrüstung „Bergrettung“ (nur nach Server-Bestätigung)
     $('#invSkinTitle').textContent = equip === 'board' ? 'Snowboard-Skins' : 'Ski-Skins';
     const cur = equip === 'board' ? g.look.boardSkin || 'std' : g.look.skiSkin || 'std';
     // Sponsor-Skins erscheinen erst, wenn man sie hat (keine gesperrten Vorschauen)
@@ -395,6 +400,7 @@ export class UI {
       this.renderOutfits(box, () => this.renderInventory(), null, 'Sponsor-Outfit an: Gesicht, Frisur und Schnitt bleiben. Eigene Farben stellst du unter Charakter ein.');
       if (box.innerHTML) box.insertAdjacentHTML('afterbegin', '<h3 class="inv-h" style="margin-top:16px">Sponsor-Outfits</h3>');
     }
+    renderInventoryItems(this); // Shop-Sachen mit Filtern und „Neu“-Markierung
   }
 
   invMsg(text, ok = false) {
@@ -421,7 +427,9 @@ export class UI {
     for (const x of $('#boardSrc').children) x.classList.toggle('on', x.dataset.src === src);
     const main = (e) => (by === 'time' ? fmtTime(e.time) : by === 'score' ? e.score.toLocaleString('de-DE') : e.escaped ? 'Entkommen' : `${Math.round(e.dist * 100)} %`);
     const sub = (e) => (by === 'time' ? `${(e.score || 0).toLocaleString('de-DE')} Pkt.` : by === 'score' ? (e.coins != null ? `${e.coins} Münzen` : fmtTime(e.time)) : fmtTime(e.time));
-    const row = (e, rank) => `<div class="row-entry ${e.me ? 'me' : ''}"><span class="rk">${rank}</span><span class="nm">${e.medal ? `<span class="medal-dot ${e.medal}"></span>` : ''}${esc(e.name || e.nick || 'Fahrer')}${badge(e.verified)}</span>
+    // Melden-Knopf (Online, angemeldet, fremder Eintrag) – Klick behandelt js/ui/notices.js
+    const rep = (e) => (src === 'online' && account.current?.token && !e.me && e.nick ? `<button class="rep-btn" data-rep="${esc(e.nick)}" data-track="${esc(t.id)}" data-mode="${modeId}" title="Eintrag melden" aria-label="Eintrag melden">⚑</button>` : '');
+    const row = (e, rank) => `<div class="row-entry ${e.me ? 'me' : ''}"><span class="rk">${rank}</span><span class="nm">${e.medal ? `<span class="medal-dot ${e.medal}"></span>` : ''}${esc(e.name || e.nick || 'Fahrer')}${badge(e.verified)}${rep(e)}</span>
           <span class="v">${main(e)}</span>
           <span class="v2">${sub(e)}<br>${new Date(e.date).toLocaleDateString('de-DE')}</span></div>`;
     if (src === 'local') {
@@ -640,7 +648,7 @@ export class UI {
   onlineRank(o) {
     const el = $('#finOnline');
     if (!o || this.current !== 'finish') return;
-    el.textContent = `Online-Bestenliste: Platz ${o.rank}${o.improved ? ' · neue persönliche Bestleistung' : ''}`;
+    el.textContent = o.held ? 'Online-Bestenliste: Fahrt wird von der Moderation geprüft.' : `Online-Bestenliste: Platz ${o.rank}${o.improved ? ' · neue persönliche Bestleistung' : ''}`;
   }
 
   // ---------- Einstellungen ----------
@@ -674,6 +682,7 @@ export class UI {
     range('#setMaster', 'master');
     range('#setMusic', 'music');
     range('#setSfx', 'sfx');
+    tog('#setAutoQ', 'autoQuality');
     tog('#setSnow', 'snowfall');
     tog('#setFps', 'showFps');
     tog('#setShake', 'cameraShake');
@@ -694,6 +703,7 @@ export class UI {
     $('#setMaster').value = s.master;
     $('#setMusic').value = s.music;
     $('#setSfx').value = s.sfx;
+    $('#setAutoQ').checked = s.autoQuality !== false;
     $('#setSnow').checked = s.snowfall;
     $('#setFps').checked = s.showFps;
     $('#setShake').checked = s.cameraShake;

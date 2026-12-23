@@ -11,6 +11,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:ital,wght@0,600;0,700;0,800;1,700;1,800&family=Barlow:wght@400;500;600&display=swap">
 <link rel="stylesheet" href="css/style.css">
+<link rel="stylesheet" href="css/shop.css">
 <script type="importmap">{ "imports": { "three": "./vendor/three.module.min.js" } }</script>
 </head>
 <body>
@@ -36,6 +37,7 @@
       <button data-go="tracks"><b>Streckenauswahl</b></button>
       <button data-go="rider"><b>Charakter</b></button>
       <button data-go="inventory"><b>Inventar</b><small id="menuInvSub">Ski · Snowboard · Skins</small></button>
+      <button data-go="shop" class="shop-btn"><b>Shop</b><small id="menuShopSub">Tagesangebote · Anzüge · Skins</small></button>
       <button data-go="sponsors"><b>Sponsoren</b><small id="menuSponsorSub">Verträge &amp; Logo-Skins</small></button>
       <button data-go="board"><b>Bestenliste</b></button>
       <button data-go="settings"><b>Einstellungen</b></button>
@@ -119,6 +121,16 @@
   </div>
 </section>
 
+<!-- Shop: Tagesangebote, Kategorien, Pakete (js/ui/shop-ui.js) -->
+<section id="shop" class="screen side-screen">
+  <div class="panel side shop-panel">
+    <header><button class="back" data-go="menu" aria-label="Zurück">‹</button><h2>Shop</h2><span class="hdr-sub" id="shopWallet"></span></header>
+    <div class="shop-tabs" id="shopTabs"></div>
+    <div class="shop-body" id="shopBody"></div>
+    <div class="shop-detail" id="shopDetail"></div>
+  </div>
+</section>
+
 <!-- Sponsoren: Verträge mit erfundenen Firmen -->
 <section id="sponsors" class="screen panel-screen">
   <div class="panel wide sp-panel">
@@ -156,6 +168,7 @@
       <h3>Grafik</h3>
       <div class="field"><span>Qualität</span><div class="seg" id="setQuality"></div></div>
       <label class="field"><span>Auflösung <em id="setResVal"></em></span><input type="range" id="setRes" min="0.5" max="1" step="0.05"></label>
+      <label class="field toggle"><span>Automatische Qualität</span><input type="checkbox" id="setAutoQ"></label>
       <label class="field toggle"><span>Schneefall</span><input type="checkbox" id="setSnow"></label>
       <label class="field toggle"><span>FPS anzeigen</span><input type="checkbox" id="setFps"></label>
       <h3>Kamera</h3>
