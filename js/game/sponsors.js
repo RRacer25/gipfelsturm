@@ -5,14 +5,20 @@
 // Fahrten mit Admin-Cheats zählen nie.
 
 import { store } from '../core/storage.js';
+import { drawRREmblem, drawRRWordmark, drawRRLines, drawSpeedSwoosh, carbon, RR_RED, RR_BLACK, RR_WHITE } from './rracer-logo.js';
 
 export const SPONSOR_KEY = 'sponsor';
 export const MIN_RUN_TIME = 15; // kürzere Fahrten bringen kein Handgeld (gegen Neustart-Farmen)
 export const MIN_ENDLESS_DIST = 150; // Freie Fahrt: mindestens so viele Meter, sonst zählt Stehenbleiben + Beenden
 export const TYPE_LABEL = {
   gear: 'Ski & Boards', board: 'Snowboards', drink: 'Energy-Drink', clothing: 'Outdoor-Bekleidung',
-  optics: 'Brillen & Helme', resort: 'Skigebiet', snack: 'Snacks',
+  optics: 'Brillen & Helme', resort: 'Skigebiet', snack: 'Snacks', studio: 'Game-Studio',
 };
+
+// Spruch auf der RRacer-Studios-Ausrüstung: GIG = „Glück ist Geil“. tag steht groß auf Ski, Board und Jacke,
+// team/pro ist die ausgeschriebene Zeile (Jackenrücken, Ski/Board, Start-Banner). Hier einfach ändern.
+export const RRACER_SLOGAN = { tag: 'GIG', text: '', team: 'GIG', pro: 'GIG' };
+export const sloganFor = (sp, pro) => (sp?.slogan ? (pro ? sp.slogan.pro : sp.slogan.team) : '');
 const MEDAL_RANK = { bronze: 1, silver: 2, gold: 3 };
 const MEDAL_NAME = { bronze: 'Bronze', silver: 'Silber', gold: 'Gold' };
 const num = (n) => Math.round(n).toLocaleString('de-DE');
@@ -87,6 +93,20 @@ export const SPONSORS = [
     req: { stars: 13, gold: 4 }, perRun: 12, reward: 700,
     goals: [{ type: 'medal', medal: 'gold', value: 3 }, { type: 'trick', value: 3000 }, { type: 'dist', value: 5000 }],
   },
+  // Finale: das Studio hinter dem Spiel. Nur wer auf allen Rennstrecken Gold hat (und fast alle Sterne), darf unterschreiben.
+  {
+    id: 'rracer', name: 'RRacer Studios', type: 'studio', tier: 4, legend: true, emblem: 'rr', pattern: 'speed', slogan: RRACER_SLOGAN,
+    colors: { main: RR_RED, dark: RR_BLACK, accent: '#ff2a1f', light: '#ffffff' },
+    proTrim: '#ff1a12', // Zierfarbe der Pro-Ausstattung (statt Gold)
+    pitch: 'Das Studio hinter Gipfelsturm. Wir nehmen nur Legenden: Gold überall, Vollgas und die größten Tricks am Berg.',
+    req: { stars: 16, gold: 5 }, perRun: 25, reward: 2000,
+    goals: [
+      { type: 'medal', medal: 'gold', track: 'firnwand', trackName: 'Firnwand', value: 1 },
+      { type: 'medal', medal: 'gold', value: 5 },
+      { type: 'trick', value: 4000 },
+      { type: 'speed', value: 125 },
+    ],
+  },
 ];
 
 export const sponsorById = (id) => SPONSORS.find((s) => s.id === id) || null;
@@ -112,7 +132,9 @@ export const REWARD_TEXT = { sign: 'Team-Outfit, Ski & Snowboard mit Logo', done
 // Skin-Einträge für skins.js: je Sponsor ein Grundmodell (beim Unterschreiben) und ein Pro-Modell (Vertrag erfüllt)
 export const SPONSOR_SKINS = SPONSORS.flatMap((sp) => [
   { id: baseSkinId(sp.id), name: sp.name, desc: `Sponsor-Modell von ${sp.full || sp.name} – gibt es beim Unterschreiben des Vertrags`, sponsor: sp.id, side: sp.colors.main, pole: sp.colors.dark, bind: sp.colors.accent },
-  { id: proSkinId(sp.id), name: `${sp.name} Pro`, desc: `Exklusives Pro-Modell von ${sp.full || sp.name} – nur für erfüllte Verträge`, sponsor: sp.id, exclusive: true, metal: 0.45, rough: 0.22, side: sp.colors.accent, pole: sp.colors.accent, bind: sp.colors.main },
+  sp.legend
+    ? { id: proSkinId(sp.id), name: `${sp.name} Pro`, desc: `Exklusives Pro-Modell von ${sp.full || sp.name} – nur für erfüllte Verträge`, sponsor: sp.id, exclusive: true, rough: 0.25, glow: 0.9, side: sp.proTrim, pole: sp.colors.dark, bind: sp.colors.main }
+    : { id: proSkinId(sp.id), name: `${sp.name} Pro`, desc: `Exklusives Pro-Modell von ${sp.full || sp.name} – nur für erfüllte Verträge`, sponsor: sp.id, exclusive: true, metal: 0.45, rough: 0.22, side: sp.colors.accent, pole: sp.colors.accent, bind: sp.colors.main },
 ]);
 
 // ---------- Spielstand ----------
@@ -392,10 +414,19 @@ export function drawEmblem(g, sp, cx, cy, s) {
       for (const [x, y, r] of [[0, -s * 0.12, s * 0.17], [-s * 0.2, -s * 0.48, s * 0.07], [s * 0.24, -s * 0.5, s * 0.06], [0, -s * 0.66, s * 0.05]]) { g.beginPath(); g.arc(x, y, r, 0, TAU); g.fill(); }
       break;
     }
+    case 'rr': // RRacer Studios: Vektor-Nachbau des Original-Logos
+      drawRREmblem(g, 0, 0, s);
+      break;
     default:
       g.fillStyle = c.main; g.beginPath(); g.arc(0, 0, s, 0, TAU); g.fill();
   }
   g.restore();
+}
+
+// Firmenname als Schriftzug: RRacer Studios zweifarbig („RRacer“ weiß, „Studios“ rot), sonst in Großbuchstaben
+export function drawSponsorName(g, sp, x, y, maxW, size, fill, stroke = null, align = 'left') {
+  if (sp.emblem === 'rr') return drawRRWordmark(g, x, y, maxW, size * 1.05, RR_WHITE, RR_RED, align, stroke);
+  return drawWordmark(g, sp.name.toUpperCase(), x, y, maxW, size, fill, stroke, align);
 }
 
 // Schriftzug waagerecht, in Breite maxW eingepasst
@@ -432,6 +463,7 @@ export function pattern(g, w, h, sp, col, alpha = 0.35) {
     case 'waves': g.lineWidth = Math.max(2, w * 0.05); for (let y = step; y < h; y += step * 1.2) { g.beginPath(); for (let x = 0; x <= w; x += 2) g.lineTo(x, y + Math.sin(x / w * TAU * 1.5) * step * 0.3); g.stroke(); } break;
     case 'stripes': for (let y = -w; y < h; y += step * 1.4) { poly(g, [[0, y], [w, y - w * 0.6], [w, y - w * 0.6 + step * 0.55], [0, y + step * 0.55]]); g.fill(); } break;
     case 'grid': g.lineWidth = 1; for (let y = 0; y < h; y += step * 0.6) { g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke(); } for (let x = 0; x < w; x += step * 0.6) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h); g.stroke(); } break;
+    case 'speed': g.lineWidth = Math.max(1.5, w * 0.025); for (let i = 0, y = step * 0.5; y < h + w; y += step * 0.55, i++) { const l = w * (0.3 + ((i * 37) % 50) / 100); const x = ((i * 53) % 100) / 100 * w; g.beginPath(); g.moveTo(x, y); g.lineTo(x + l, y - l * 0.45); g.stroke(); } break;
     case 'chevron': g.lineWidth = Math.max(2, w * 0.07); for (let y = step; y < h; y += step * 1.1) { g.beginPath(); g.moveTo(0, y + w * 0.35); g.lineTo(w / 2, y); g.lineTo(w, y + w * 0.35); g.stroke(); } break;
   }
   g.restore();
@@ -441,6 +473,8 @@ export function pattern(g, w, h, sp, col, alpha = 0.35) {
 export function paintSponsorGear(g, w, h, sk, which = 'top', kind = 'ski') {
   const sp = sponsorById(sk.sponsor);
   if (!sp) return;
+  if (sp.emblem === 'rr') return paintRRGear(g, w, h, sp, !!sk.exclusive, which, kind);
+  if (which === 'glow') return;
   const c = sp.colors;
   const board = kind === 'board';
   const lin = (stops) => { const gr = g.createLinearGradient(0, 0, 0, h); stops.forEach(([o, col]) => gr.addColorStop(o, col)); return gr; };
@@ -484,6 +518,99 @@ export function paintSponsorGear(g, w, h, sk, which = 'top', kind = 'ski') {
   }
 }
 
+// RRacer Studios: Ski/Board in Schwarz, Tiefrot und Weiß mit Sicheln, Logo, Schriftzug und Spruch.
+// which: 'top' | 'base' | 'glow' (Leuchtschicht des Pro-Modells: nur die roten Linien)
+function rrAlong(g, w, y, fn) {
+  g.save(); g.translate(w / 2, y); g.rotate(-Math.PI / 2); fn(); g.restore();
+}
+function rrSwooshes(g, w, h, red, white, board) {
+  // große Sichel quer übers Gerät und eine dünne weiße Begleitlinie, dazu eine zweite Sichel zum Ende hin
+  drawSpeedSwoosh(g, -w * 0.1, h * 0.2, w * 1.1, h * 0.44, w * 0.5, w * (board ? 0.28 : 0.36), red);
+  if (white) drawSpeedSwoosh(g, -w * 0.1, h * 0.235, w * 1.1, h * 0.475, w * 0.5 + w * 0.36, w * 0.07, white);
+  drawSpeedSwoosh(g, w * 1.1, h * 0.6, -w * 0.1, h * 0.76, w * 0.45, w * (board ? 0.2 : 0.26), red);
+}
+function paintRRGear(g, w, h, sp, pro, which, kind) {
+  const board = kind === 'board';
+  const red = sp.colors.main, hot = sp.proTrim;
+  const slogan = sloganFor(sp, pro);
+  const edgeLines = (col, lw) => { g.fillStyle = col; g.fillRect(w * 0.06, 0, lw, h); g.fillRect(w * 0.94 - lw, 0, lw, h); };
+  if (which === 'glow') {
+    g.fillStyle = '#000'; g.fillRect(0, 0, w, h);
+    if (!pro) return;
+    g.save(); g.globalAlpha = 0.75;
+    rrSwooshes(g, w, h, hot, null, board);
+    g.restore();
+    edgeLines(hot, Math.max(1.5, w * 0.035));
+    g.fillStyle = hot; g.fillRect(0, h * 0.885, w, Math.max(2, h * 0.006));
+    return;
+  }
+  if (which === 'top') {
+    if (pro) {
+      carbon(g, 0, 0, w, h, Math.max(4, Math.round(w / 9)));
+    } else {
+      const gr = g.createLinearGradient(0, 0, w, 0);
+      gr.addColorStop(0, '#050506'); gr.addColorStop(0.5, '#1d1d22'); gr.addColorStop(1, '#050506');
+      g.fillStyle = gr; g.fillRect(0, 0, w, h);
+      pattern(g, w, h, sp, '#ffffff', 0.06);
+    }
+    rrSwooshes(g, w, h, pro ? hot : red, pro ? null : '#ffffff', board);
+    edgeLines(pro ? hot : red, Math.max(1.5, w * (pro ? 0.035 : 0.025)));
+    // Glanzstreifen (Lack)
+    const gl = g.createLinearGradient(0, 0, w, 0);
+    gl.addColorStop(0, 'rgba(255,255,255,0)'); gl.addColorStop(0.3, 'rgba(255,255,255,0.13)'); gl.addColorStop(0.42, 'rgba(255,255,255,0)');
+    g.fillStyle = gl; g.fillRect(0, 0, w, h);
+    // Bildmarke an der Spitze, Schriftzug längs, Spruch zum Ende hin
+    drawRREmblem(g, w / 2, h * 0.1, w * (board ? 0.46 : 0.5));
+    rrAlong(g, w, h * 0.4, () => drawRRWordmark(g, 0, 0, h * 0.3, w * (board ? 0.34 : 0.5), '#ffffff', pro ? hot : red, 'center', '#000000'));
+    // GIG groß (weiß mit roter Kontur), darunter „GLÜCK IST GEIL“
+    const tag = sp.slogan?.tag || slogan;
+    rrAlong(g, w, h * 0.773, () => drawWordmark(g, tag, 0, 0, h * 0.085, w * (board ? 0.42 : 0.62), '#ffffff', pro ? hot : red, 'center'));
+    if (sp.slogan?.text) rrAlong(g, w, h * 0.853, () => drawWordmark(g, sp.slogan.text, 0, 0, h * 0.058, w * (board ? 0.16 : 0.24), '#ffffff', '#000000', 'center'));
+    if (pro) {
+      g.fillStyle = hot; g.fillRect(0, h * 0.885, w, Math.max(2, h * 0.006));
+      rrAlong(g, w, h * 0.94, () => drawWordmark(g, 'PRO', 0, 0, h * 0.07, w * 0.5, hot, '#000000', 'center'));
+    } else {
+      g.fillStyle = red; g.fillRect(0, h * 0.885, w, Math.max(1.5, h * 0.004));
+      rrAlong(g, w, h * 0.94, () => drawWordmark(g, 'TEAM', 0, 0, h * 0.07, w * 0.34, '#ffffff', null, 'center'));
+    }
+  } else {
+    // Belag: Team rot mit weißem Schriftzug, Pro schwarz mit glühend roter Schrift
+    if (pro) { g.fillStyle = '#08080a'; g.fillRect(0, 0, w, h); }
+    else {
+      const gr = g.createLinearGradient(0, 0, 0, h);
+      gr.addColorStop(0, '#e01010'); gr.addColorStop(1, '#8c0000');
+      g.fillStyle = gr; g.fillRect(0, 0, w, h);
+    }
+    drawSpeedSwoosh(g, -w * 0.1, h * 0.03, w * 1.1, h * 0.17, w * 0.4, w * 0.2, pro ? hot : '#0a0a0c');
+    rrAlong(g, w, h * 0.5, () => drawRRWordmark(g, 0, 0, h * 0.5, w * 0.62, '#ffffff', pro ? hot : '#0a0a0c', 'center'));
+    drawRREmblem(g, w / 2, h * 0.875, w * 0.42, { outline: pro ? '#000' : '#5a0000' });
+    const e = Math.max(1.5, w * (board ? 0.018 : 0.035));
+    g.fillStyle = '#c9cfd6'; g.fillRect(0, 0, e, h); g.fillRect(w - e, 0, e, h);
+  }
+}
+
+// Logo-Kachel für RRacer Studios: schwarz mit rotem Glimmen, Bildmarke und zweifarbiger Schriftzug wie im Original
+function rrLogoTile(g, sp, w, h, banner) {
+  g.fillStyle = '#050506'; g.fillRect(0, 0, w, h);
+  const rg = g.createRadialGradient(w * 0.5, h * 0.5, h * 0.1, w * 0.5, h * 0.5, w * 0.6);
+  rg.addColorStop(0, 'rgba(209,10,10,0.28)'); rg.addColorStop(1, 'rgba(209,10,10,0)');
+  g.fillStyle = rg; g.fillRect(0, 0, w, h);
+  g.fillStyle = sp.colors.main; g.fillRect(0, h - h * 0.05, w, h * 0.05);
+  if (banner) {
+    drawRREmblem(g, h * 0.62, h * 0.48, h * 0.56);
+    drawRREmblem(g, w - h * 0.62, h * 0.48, h * 0.56);
+    const x0 = h * 1.35, x1 = w - h * 1.35;
+    drawRRWordmark(g, w / 2, h * 0.38, x1 - x0, h * 0.4, RR_WHITE, RR_RED, 'center');
+    drawRRLines(g, x0, x1, h * 0.64, Math.max(1.5, h * 0.03));
+    drawWordmark(g, sloganFor(sp, false), w / 2, h * 0.8, (x1 - x0) * 0.6, h * 0.13, '#ffffff', null, 'center');
+  } else {
+    drawRREmblem(g, h * 0.56, h * 0.48, h * 0.54);
+    const x0 = h * 1.12, x1 = w - h * 0.12;
+    drawRRWordmark(g, (x0 + x1) / 2, h * 0.43, x1 - x0, h * 0.27, RR_WHITE, RR_RED, 'center');
+    drawRRLines(g, x0, x1, h * 0.68, Math.max(1.5, h * 0.025));
+  }
+}
+
 // Logo-Kachel (Bildmarke + Name) als Canvas. Für Karten, HUD und Start-Banner.
 const logoCache = new Map();
 export function logoCanvas(sp, w = 360, h = 120, opts = {}) {
@@ -494,6 +621,7 @@ export function logoCanvas(sp, w = 360, h = 120, opts = {}) {
   cv.width = w; cv.height = h;
   const g = cv.getContext('2d');
   const c = sp.colors;
+  if (sp.emblem === 'rr') { rrLogoTile(g, sp, w, h, !!opts.banner); logoCache.set(key, cv); return cv; }
   const gr = g.createLinearGradient(0, 0, w, h);
   gr.addColorStop(0, c.dark); gr.addColorStop(1, shade(c.dark, 0.25));
   g.fillStyle = gr; g.fillRect(0, 0, w, h);

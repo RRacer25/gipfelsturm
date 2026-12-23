@@ -817,13 +817,13 @@ await test('Untergründe: Piste, Eis, unebener Schnee und Tiefschnee kommen vor'
   const fresh = (extra = {}) => { st.replaceProfile({ coins: 0, ...extra }); const p = new Progress(); return { p, s: new SP.Sponsors(p) }; };
   const run = (o = {}) => ({ cheated: false, mode: 'race', trackId: 'adlerkamm', finished: true, crashes: 0, bestTrick: 0, score: 0, coins: 0, medal: null, dist: 0, speed: 50, time: 60, escaped: false, equip: 'ski', ...o });
 
-  await test('Sponsoren: 5–7 Firmen mit Zielen, Stufen und je zwei Logo-Skins', () => {
-    assert.ok(SP.SPONSORS.length >= 5 && SP.SPONSORS.length <= 7);
+  await test('Sponsoren: 5–8 Firmen mit Zielen, Stufen und je zwei Logo-Skins', () => {
+    assert.ok(SP.SPONSORS.length >= 5 && SP.SPONSORS.length <= 8);
     const ids = new Set();
     for (const sp of SP.SPONSORS) {
       assert.ok(!ids.has(sp.id)); ids.add(sp.id);
-      assert.ok(sp.goals.length >= 2 && sp.goals.length <= 3, sp.id);
-      assert.ok([1, 2, 3].includes(sp.tier));
+      assert.ok(sp.goals.length >= 2 && sp.goals.length <= (sp.legend ? 4 : 3), sp.id);
+      assert.ok((sp.legend ? [4] : [1, 2, 3]).includes(sp.tier));
       for (const g of sp.goals) assert.ok(SP.GOAL_TYPES[g.type], `${sp.id}: ${g.type}`);
       for (const id of [SP.baseSkinId(sp.id), SP.proSkinId(sp.id)]) assert.equal(skinById(id).id, id, `Skin ${id} fehlt`);
     }
@@ -1017,6 +1017,66 @@ await test('Untergründe: Piste, Eis, unebener Schnee und Tiefschnee kommen vor'
       assert.ok(m.hair && m.face, 'Gesicht und Haare bleiben');
     }
   });
+  await test('RRacer Studios: finaler Sponsor, als letzter gelistet, schwerste Voraussetzung und Ziele', async () => {
+    const rr = SP.sponsorById('rracer');
+    assert.ok(rr, 'RRacer Studios fehlt');
+    assert.equal(rr.name, 'RRacer Studios');
+    assert.equal(SP.SPONSORS[SP.SPONSORS.length - 1].id, 'rracer', 'steht ganz am Ende');
+    assert.ok(rr.legend && rr.tier > Math.max(...SP.SPONSORS.filter((s) => s !== rr).map((s) => s.tier)));
+    const others = SP.SPONSORS.filter((s) => s !== rr);
+    for (const k of ['stars', 'gold']) {
+      const mx = Math.max(...others.map((s) => s.req?.[k] || 0));
+      assert.ok((rr.req[k] || 0) > mx, `${k}: ${rr.req[k]} muss über ${mx} liegen`);
+    }
+    assert.ok(rr.req.gold > Math.max(...others.map((s) => s.req?.medals || 0)), 'mehr Gold als andere überhaupt Medaillen verlangen');
+    assert.ok(rr.perRun > Math.max(...others.map((s) => s.perRun)) && rr.reward > Math.max(...others.map((s) => s.reward)), 'höchstes Handgeld und höchste Prämie');
+    const best = (type, f = (g) => g.value) => Math.max(0, ...others.flatMap((s) => s.goals.filter((g) => g.type === type).map(f)));
+    for (const g of rr.goals) if (['trick', 'speed'].includes(g.type)) assert.ok(g.value > best(g.type), `${g.type} schwerer als bisher`);
+    assert.ok(rr.goals.some((g) => g.type === 'medal' && g.medal === 'gold' && g.value > best('medal', (x) => (x.medal === 'gold' ? x.value : 0))), 'mehr Goldmedaillen als bisher');
+    // erreichbar: Voraussetzung nicht höher als im Spiel möglich
+    const { TRACKS } = await import('../js/tracks/index.js');
+    const race = TRACKS.filter((t) => t.medals);
+    assert.ok(rr.req.gold <= race.length, 'Gold auf allen Rennstrecken ist möglich');
+    assert.ok(rr.req.stars <= TRACKS.reduce((a, t) => a + (t.challenges || []).length, 0));
+    assert.equal(SP.RRACER_SLOGAN.tag, 'GIG');
+    assert.match(SP.RRACER_SLOGAN.team, /GIG/);
+    assert.equal(SP.sloganFor(rr, true), SP.RRACER_SLOGAN.pro);
+    for (const id of ['sp_rracer', 'sp_rracer_pro']) { assert.equal(skinById(id).id, id); assert.ok(SP.outfitById(id)); }
+    assert.ok(skinById('sp_rracer_pro').glow, 'Pro-Modell leuchtet');
+  });
+
+  await test('RRacer Studios: gesperrt bis fast alles geschafft ist, Geschenke beim Unterschreiben und Erfüllen', () => {
+    const allStars = { adlerkamm: [1, 1, 1], firnwand: [1, 1, 1], sturmkessel: [1, 1, 1], snowpark: [1, 1, 1], freestyle: [1, 1, 1], endless: [1] }; // 16 Sterne
+    let { s } = fresh({ stars: allStars, medals: { adlerkamm: 'gold', firnwand: 'gold', sturmkessel: 'gold', snowpark: 'gold', freestyle: 'silver' } });
+    assert.equal(s.sign('rracer').ok, false, 'mit 4× Gold noch gesperrt');
+    assert.match(s.requirement(SP.sponsorById('rracer')).missing.join(), /Gold/);
+    const medals = { adlerkamm: 'gold', firnwand: 'gold', sturmkessel: 'gold', snowpark: 'gold', freestyle: 'gold' };
+    ({ s } = fresh({ stars: { adlerkamm: [1, 1, 1], firnwand: [1, 1, 1], sturmkessel: [1, 1, 1], snowpark: [1, 1, 1], freestyle: [1, 1] }, medals }));
+    assert.equal(s.sign('rracer').ok, false, 'mit 14 Sternen und 5× Gold noch gesperrt');
+    const f = fresh({ stars: allStars, medals });
+    const p = f.p; s = f.s;
+    const r = s.sign('rracer');
+    assert.equal(r.ok, true);
+    assert.deepEqual(r.gifts, ['Du hast das RRacer Studios Team-Outfit bekommen!', 'Du hast die RRacer Studios Team-Ski und das Team-Snowboard bekommen!']);
+    assert.ok(p.outfitOwned('sp_rracer') && p.skinOwned('sp_rracer'));
+    assert.ok(!p.outfitOwned('sp_rracer_pro') && !p.skinOwned('sp_rracer_pro'));
+    // Admin-Fahrten bringen nichts, auch wenn sie alle Ziele „schaffen“ würden
+    const mega = { medal: 'gold', trackId: 'firnwand', bestTrick: 9000, speed: 140 };
+    for (let i = 0; i < 6; i++) assert.equal(s.recordRun(run({ ...mega, cheated: true })), null);
+    assert.equal(p.coins, 0);
+    assert.ok(!p.outfitOwned('sp_rracer_pro') && !p.skinOwned('sp_rracer_pro'));
+    assert.deepEqual(s.state.prog, {});
+    // echte Fahrten: Gold auf Firnwand, 5× Gold, großer Trick, Höchsttempo
+    let res;
+    for (let i = 0; i < 4; i++) { res = s.recordRun(run(mega)); assert.equal(res.completed, false); assert.deepEqual(res.gifts, []); }
+    res = s.recordRun(run(mega));
+    assert.equal(res.completed, true);
+    assert.equal(res.reward, SP.sponsorById('rracer').reward);
+    assert.deepEqual(res.gifts, ['Du hast das RRacer Studios Pro-Outfit bekommen!', 'Du hast die RRacer Studios Pro-Ski und das Pro-Snowboard bekommen!']);
+    assert.ok(p.outfitOwned('sp_rracer_pro') && p.skinOwned('sp_rracer_pro'));
+    assert.equal(p.coins, 5 * 25 + 2000);
+  });
+
   st.replaceProfile(keep);
 }
 

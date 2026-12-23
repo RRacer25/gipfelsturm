@@ -469,6 +469,17 @@ body:has(#touch.show) .hud-btn svg { width: 28px; height: 28px; }
 .sp-body { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px 12px; flex: 1; }
 .sp-meta { display: flex; justify-content: space-between; align-items: center; font: 700 13px/1 var(--head); letter-spacing: 0.06em; text-transform: uppercase; color: var(--sp); }
 .sp-tier { color: #ffd04d; letter-spacing: 0.1em; } .sp-tier i { font-style: normal; color: rgba(255, 255, 255, 0.2); }
+/* Finaler Legenden-Sponsor (RRacer Studios): schwarz-rote Premium-Karte mit Glühen */
+.sp-card.legend { border-color: #d10a0a; background: linear-gradient(160deg, #141416 0%, #070708 55%, #1c0505 100%); box-shadow: 0 0 0 1px rgba(255, 40, 30, 0.35), 0 0 22px rgba(209, 10, 10, 0.45), inset 0 0 30px rgba(209, 10, 10, 0.12); animation: spLegendGlow 3.2s ease-in-out infinite; }
+.sp-card.legend .sp-logo { border-bottom-color: #d10a0a; }
+.sp-card.legend .sp-meta { color: #ff3b30; }
+.sp-card.legend .sp-pitch { color: #d9d9de; }
+.sp-card.legend .sp-goal i b { background: linear-gradient(90deg, #8c0000, #ff2a1f); }
+.sp-card.legend.locked .sp-logo img { filter: saturate(0.75) brightness(0.8); opacity: 0.85; }
+.sp-card.legend .sp-btn:not([disabled]):not(.warn) { background: linear-gradient(180deg, #ff2a1f, #b00000); color: #fff; }
+.sp-tier.legend { color: #fff; background: linear-gradient(90deg, #8c0000, #ff2a1f); padding: 3px 7px; border-radius: 6px; font-size: 11px; letter-spacing: 0.08em; box-shadow: 0 0 10px rgba(255, 40, 30, 0.55); }
+@keyframes spLegendGlow { 0%, 100% { box-shadow: 0 0 0 1px rgba(255, 40, 30, 0.35), 0 0 18px rgba(209, 10, 10, 0.35), inset 0 0 30px rgba(209, 10, 10, 0.1); } 50% { box-shadow: 0 0 0 1px rgba(255, 60, 40, 0.6), 0 0 30px rgba(230, 20, 10, 0.6), inset 0 0 36px rgba(209, 10, 10, 0.18); } }
+@media (prefers-reduced-motion: reduce) { .sp-card.legend { animation: none; } }
 .sp-pitch { margin: 0; font-size: 13px; color: var(--mute); line-height: 1.35; }
 .sp-goals { display: flex; flex-direction: column; gap: 5px; }
 .sp-goal { display: grid; grid-template-columns: 1fr auto; align-items: center; column-gap: 8px; font-size: 13.5px; }

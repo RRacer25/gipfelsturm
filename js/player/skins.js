@@ -340,7 +340,7 @@ function paintBase(id, ctx, w, h, base, kind) {
 // Malt das Muster. w x h: Breite quer, Höhe entlang des Geräts. glow: zweiter Durchgang nur für Leuchtteile.
 function paint(id, ctx, w, h, base, glow = false, kind = w > 80 ? 'board' : 'ski') {
   const spk = skinById(id);
-  if (spk.sponsor) { if (!glow) paintSponsorGear(ctx, w, h, spk, 'top', kind); return; }
+  if (spk.sponsor) { paintSponsorGear(ctx, w, h, spk, glow ? 'glow' : 'top', kind); return; }
   const r = rng(id.length * 977 + id.charCodeAt(0) * 31);
   const g = ctx;
   const lin = (stops, x0 = 0, y0 = 0, x1 = 0, y1 = h) => {

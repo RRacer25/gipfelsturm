@@ -8,7 +8,7 @@ import { clothNormal, addWind, jacketPattern } from './cloth.js';
 import { shellGeo, crumple, iridiumTexture, mirrorLensTexture, gloveGeometry, thumbGeometry } from './outfit.js';
 import { buildFace, domeGeometry, edgeFn } from './face.js';
 import { Hair } from './hair.js';
-import { applyOutfit, jacketTexture, sleeveTexture, legTexture, helmetTexture, cuffTexture, strapTexture } from './sponsor-outfit.js';
+import { applyOutfit, outfitGloss, jacketTexture, sleeveTexture, legTexture, helmetTexture, cuffTexture, strapTexture } from './sponsor-outfit.js';
 
 export const DEFAULT_LOOK = {
   jacket: '#e8352b',
@@ -144,6 +144,9 @@ export class SkierModel {
     const tex = sponsor ? jacketTexture(sponsor, style, this.hemY0 ?? -0.19) : jacketPattern(pat, L.jacket, accent, L.goggles, style);
     const jm = this.jacketMat;
     if (tex) { jm.map = tex; jm.color.set('#ffffff'); } else { jm.map = null; jm.color.set(L.jacket); }
+    // Lack-Glanz (nur RRacer Pro); sonst die ursprüngliche Stoff-Rauheit
+    if (jm.userData.baseRough == null) jm.userData.baseRough = jm.roughness;
+    jm.roughness = (sponsor && outfitGloss(sponsor)) ?? jm.userData.baseRough;
     jm.needsUpdate = true;
     // Ärmel: bei „diagonal“ ein Ärmel in der Zweitfarbe, sonst Grundfarbe; Sponsor: Name bzw. Logo am Ärmel
     this.sleeveMats.forEach((m, i) => {
