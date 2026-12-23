@@ -4,7 +4,8 @@ import { SPONSORS, TYPE_LABEL, Sponsors, sponsorById, logoUrl, outfitId, REWARD_
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const coin = (n) => `<span class="coin-ico"></span>${Math.round(n).toLocaleString('de-DE')}`;
-const tierHtml = (t) => `<span class="sp-tier" title="Stufe ${t}">${'★'.repeat(t)}<i>${'★'.repeat(3 - t)}</i></span>`;
+const tierHtml = (t) => (t > 3 ? '<span class="sp-tier legend" title="Legenden-Sponsor">★★★★ LEGENDE</span>'
+  : `<span class="sp-tier" title="Stufe ${t}">${'★'.repeat(t)}<i>${'★'.repeat(Math.max(0, 3 - t))}</i></span>`);
 const fmtGoal = (g) => (g.type === 'dist' ? `${(g.have / 1000).toFixed(1).replace('.', ',')}/${(g.value / 1000).toLocaleString('de-DE')} km`
   : g.type === 'speed' ? `${Math.round(g.have)}/${g.value} km/h` : `${Math.round(g.have).toLocaleString('de-DE')}/${g.value.toLocaleString('de-DE')}`);
 
@@ -45,7 +46,7 @@ export function renderSponsors(ui) {
     else if (confirm) btn = `<button class="sp-btn warn" data-sign="${sp.id}">Wirklich wechseln?</button>`;
     else btn = `<button class="sp-btn" data-sign="${sp.id}">Vertrag unterschreiben</button>`;
     const confirmNote = confirm && act && !st.done[act.id] ? `<p class="sp-warn">Dein Fortschritt bei ${esc(act.name)} geht verloren.</p>` : '';
-    return `<article class="sp-card ${isAct ? 'active' : ''} ${locked ? 'locked' : ''} ${done ? 'done' : ''}" style="--sp:${sp.colors.main};--sp2:${sp.colors.accent}">
+    return `<article class="sp-card ${sp.legend ? 'legend' : ''} ${isAct ? 'active' : ''} ${locked ? 'locked' : ''} ${done ? 'done' : ''}" style="--sp:${sp.colors.main};--sp2:${sp.colors.accent}">
       <div class="sp-logo"><img src="${logoUrl(sp, 360, 120)}" alt="${esc(sp.name)}">${done ? '<span class="sp-badge">ERFÜLLT</span>' : isAct ? '<span class="sp-badge act">AKTIV</span>' : ''}</div>
       <div class="sp-body">
         <div class="sp-meta"><span>${esc(TYPE_LABEL[sp.type])}</span>${tierHtml(sp.tier)}</div>
